@@ -21,7 +21,7 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
   private let empty = NSTextField(labelWithString: "")
   private let footer = NSTextField(labelWithString: "")
   private let filter = NSSegmentedControl(
-    labels: ["已生效", "全部", "异常", "模拟"], trackingMode: .selectOne, target: nil, action: nil)
+    labels: [tr("已生效"), tr("全部"), tr("异常"), tr("模拟")], trackingMode: .selectOne, target: nil, action: nil)
   private let table = NSTableView()
   private var rows = [ProtectionEvent]()
   private let mint = NSColor(srgbRed: 0.29, green: 0.95, blue: 0.82, alpha: 1)
@@ -30,9 +30,9 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
   init(_ store: ProtectionHistory) {
     self.store = store
     super.init()
-    clock.dateFormat = "MM/dd  HH:mm:ss"
+    clock.setLocalizedDateFormatFromTemplate("MMddjmmss")
     window.contentView = HistoryBackground()
-    window.title = "MoveLock · 保护历史"
+    window.title = tr("MoveLock · 保护历史")
     window.appearance = NSAppearance(named: .darkAqua)
     window.backgroundColor = NSColor(srgbRed: 0.055, green: 0.08, blue: 0.16, alpha: 1)
     window.titlebarAppearsTransparent = true
@@ -48,9 +48,9 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     filter.selectedSegment = 0
     filter.target = self
     filter.action = #selector(refresh)
-    add(filter, 22, 427, 353, 31)
-    let clear = NSButton(title: "清空历史…", target: self, action: #selector(clearAll))
-    add(clear, 452, 426, 116, 32)
+    add(filter, 22, 427, 392, 31)
+    let clear = NSButton(title: tr("清空历史…"), target: self, action: #selector(clearAll))
+    add(clear, 420, 426, 148, 32)
     let scroll = NSScrollView()
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
@@ -84,25 +84,25 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     let confirmed = store.events.filter { $0.outcome == .confirmed }
     let today = confirmed.filter { Calendar.current.isDateInToday($0.observed ?? $0.requested) }
       .count
-    summary.stringValue = "今日生效  \(today) 次     ·     近 30 天已记录  \(confirmed.count) 次"
+    summary.stringValue = tr("今日生效  %@ 次     ·     近 30 天已记录  %@ 次", today, confirmed.count)
     switch filter.selectedSegment {
     case 0: rows = confirmed
     case 2: rows = store.events.filter { $0.outcome == .failed || $0.outcome == .uncertain }
     case 3: rows = store.events.filter { $0.outcome == .simulated }
     default: rows = store.events
     }
-    empty.stringValue = filter.selectedSegment == 0 ? "暂无已生效记录 · 系统确认动作后会显示在这里" : "此分类暂无记录"
+    empty.stringValue = filter.selectedSegment == 0 ? tr("暂无已生效记录 · 系统确认动作后会显示在这里") : tr("此分类暂无记录")
     empty.isHidden = !rows.isEmpty
     footer.stringValue =
-      store.storageError ? "本地历史文件读写失败，当前记录可能无法保存" : "仅保存在此 Mac · 最多 500 条 · 仅系统确认的动作计入生效次数"
+      store.storageError ? tr("本地历史文件读写失败，当前记录可能无法保存") : tr("仅保存在此 Mac · 最多 500 条 · 仅系统确认的动作计入生效次数")
     table.reloadData()
   }
   @objc func clearAll() {
     let alert = NSAlert()
-    alert.messageText = "清空此 Mac 上的全部保护历史？"
-    alert.informativeText = "所有分类的记录都将删除，无法恢复。保护设置不受影响。"
-    alert.addButton(withTitle: "取消")
-    alert.addButton(withTitle: "清空")
+    alert.messageText = tr("清空此 Mac 上的全部保护历史？")
+    alert.informativeText = tr("所有分类的记录都将删除，无法恢复。保护设置不受影响。")
+    alert.addButton(withTitle: tr("取消"))
+    alert.addButton(withTitle: tr("清空"))
     alert.beginSheetModal(for: window) { [weak self] result in
       if result == .alertSecondButtonReturn { self?.store.clear() }
     }
@@ -131,15 +131,15 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     dot.layer?.backgroundColor = tint.cgColor
     dot.layer?.cornerRadius = 3.5
     view.addSubview(dot)
-    line(e.action.rawValue, 26, 30, 101, .white, 15)
-    line(e.outcome.rawValue, 130, 30, 100, tint, 13)
+    line(tr(e.action.rawValue), 26, 30, 101, .white, 15)
+    line(tr(e.outcome.rawValue), 130, 30, 100, tint, 13)
     line(clock.string(from: e.observed ?? e.requested), 366, 30, 164, .secondaryLabelColor, 13)
-    var details = e.trigger.rawValue
-    if let idle = e.idleSeconds { details += "   ·   键鼠空闲 \(idle) 秒" }
+    var details = tr(e.trigger.rawValue)
+    if let idle = e.idleSeconds { details += tr("   ·   键鼠空闲 %@ 秒", idle) }
     if let message = e.error { details += "   ·   " + message }
     if let observed = e.observed {
       details +=
-        "   ·   系统确认用时 " + String(format: "%.1f 秒", observed.timeIntervalSince(e.requested))
+        tr("   ·   系统确认用时 ") + String(format: tr("%.1f 秒"), observed.timeIntervalSince(e.requested))
     }
     line(details, 26, 7, 500, .secondaryLabelColor, 12)
     return view

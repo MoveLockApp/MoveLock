@@ -6,30 +6,30 @@ import os
 final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   IOBluetoothDeviceInquiryDelegate
 {
-  let classic = NSMenuItem(title: "扫描经典蓝牙（仅观察）", action: #selector(probe), keyEquivalent: "")
+  let classic = NSMenuItem(title: tr("扫描经典蓝牙（仅观察）"), action: #selector(probe), keyEquivalent: "")
   var inquiry: IOBluetoothDeviceInquiry?
   var probeName = ""
   func finishProbe(_ result: String) {
     inquiry?.delegate = nil
     inquiry = nil
     classic.isEnabled = true
-    classic.title = "经典蓝牙 · \(probeName) · \(result) · 点击重扫"
+    classic.title = tr("经典蓝牙 · %@ · %@ · 点击重扫", probeName, result)
     defaults.set(result, forKey: "classicResult")
   }
   @objc func probe() {
     guard inquiry == nil else { return }
     probeName = name
     guard !enabled, central.state == .poweredOn, !sleeping else {
-      finishProbe("请开启蓝牙并停用自动保护")
+      finishProbe(tr("请开启蓝牙并停用自动保护"))
       return
     }
     guard let q = IOBluetoothDeviceInquiry(delegate: self) else {
-      finishProbe("无法初始化")
+      finishProbe(tr("无法初始化"))
       return
     }
     inquiry = q
     classic.isEnabled = false
-    classic.title = "经典蓝牙 · 正在查找 " + probeName
+    classic.title = tr("经典蓝牙 · 正在查找 ") + probeName
     defaults.set("running", forKey: "classicResult")
     q.inquiryLength = 10
     q.updateNewDeviceNames = false
@@ -37,7 +37,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     defaults.removeObject(forKey: "classicCount")
     let result = q.start()
     guard result == 0 else {
-      finishProbe("启动失败 \(result)")
+      finishProbe(tr("启动失败 %@", result))
       return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self, weak q] in
@@ -46,18 +46,18 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self, weak q] in
       guard let self, let q, self.inquiry === q else { return }
-      self.finishProbe(self.countHits(q) > 0 ? "已发现，查询超时" : "超时")
+      self.finishProbe(self.countHits(q) > 0 ? tr("已发现，查询超时") : tr("超时"))
       _ = q.stop()
     }
   }
   func deviceInquiryComplete(_ sender: IOBluetoothDeviceInquiry!, error: IOReturn, aborted: Bool) {
     guard inquiry === sender else { return }
     guard !aborted, error == 0 else {
-      finishProbe("中断 \(error)")
+      finishProbe(tr("中断 %@", error))
       return
     }
     let hits = countHits(sender)
-    finishProbe(hits > 0 ? "发现 \(hits) 个同名设备" : "本次未发现")
+    finishProbe(hits > 0 ? tr("发现 %@ 个同名设备", hits) : tr("本次未发现"))
   }
   func countHits(_ sender: IOBluetoothDeviceInquiry) -> Int {
     let devices = sender.foundDevices().compactMap { $0 as? IOBluetoothDevice }
@@ -137,38 +137,38 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
       menu.addItem(row)
     }
     menu.addItem(.separator())
-    toggle.title = "自动保护"
+    toggle.title = tr("自动保护")
     toggle.target = self
     menu.addItem(toggle)
     for minutes in [0, 15, 30, 60] {
       let row = pauseMenu.addItem(
-        withTitle: minutes == 0 ? "立即恢复" : "暂停 \(minutes) 分钟",
+        withTitle: minutes == 0 ? tr("立即恢复") : tr("暂停 %@ 分钟", minutes),
         action: #selector(setPause(_:)), keyEquivalent: "")
       row.tag = minutes
       row.target = self
     }
-    add("暂停保护", "pause.circle", nil).submenu = pauseMenu
-    _ = add("立即锁屏", "lock", #selector(lockNow))
+    add(tr("暂停保护"), "pause.circle", nil).submenu = pauseMenu
+    _ = add(tr("立即锁屏"), "lock", #selector(lockNow))
     menu.addItem(.separator())
-    _ = add("打开主窗口", "macwindow", #selector(openDashboard))
-    _ = add("保护历史", "clock", #selector(records))
-    _ = add("使用指南", "questionmark.circle", #selector(guide))
+    _ = add(tr("打开主窗口"), "macwindow", #selector(openDashboard))
+    _ = add(tr("保护历史"), "clock", #selector(records))
+    _ = add(tr("使用指南"), "questionmark.circle", #selector(guide))
     let tools = NSMenu()
     tools.autoenablesItems = false
-    add("蓝牙工具", "antenna.radiowaves.left.and.right", nil).submenu = tools
+    add(tr("蓝牙工具"), "antenna.radiowaves.left.and.right", nil).submenu = tools
     for entry in [classic, report, learn] {
       entry.target = self
       tools.addItem(entry)
     }
     report.isEnabled = false
-    tools.addItem(withTitle: "取消学习 / 清除候选", action: #selector(cancelLearning), keyEquivalent: "")
+    tools.addItem(withTitle: tr("取消学习 / 清除候选"), action: #selector(cancelLearning), keyEquivalent: "")
       .target = self
     cancelLearning()
     let poll = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(poll, forMode: .common)
-    add("设置…", "gearshape", #selector(settings)).keyEquivalent = ","
+    add(tr("设备与保护…"), "gearshape", #selector(settings)).keyEquivalent = ","
     menu.addItem(
-      withTitle: "退出（常驻模式会重启）", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
+      withTitle: tr("退出（常驻模式会重启）"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
     ).target = NSApp
     item.menu = menu
     let center = NSWorkspace.shared.notificationCenter
@@ -204,18 +204,10 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   }
   @objc func guide() {
     let alert = NSAlert()
-    alert.messageText = "开始使用 MoveLock"
-    alert.informativeText = """
-    1. 允许蓝牙访问，建议先在 Mac 上配对随身设备。打开设置，输入蓝牙名称，多个名称用逗号分隔。
-
-    2. 选择“仅模拟”，开启自动保护。确认设备在线后，带走设备并停止操作键鼠，在保护历史的“模拟”中查看结果。
-
-    3. 本次解锁后连接过的设备全部失联且键鼠空闲才开始离席倒计时。任一设备恢复或操作键鼠即可取消。长时间空闲兜底可独立触发。
-
-    4. 确认稳定后再选“锁定屏幕”。关闭窗口后仍可从菜单栏打开此指南。
-    """
-    alert.addButton(withTitle: "打开设置")
-    alert.addButton(withTitle: "知道了")
+    alert.messageText = tr("开始使用 MoveLock")
+    alert.informativeText = tr("使用指南正文")
+    alert.addButton(withTitle: tr("打开“设备与保护”"))
+    alert.addButton(withTitle: tr("知道了"))
     if alert.runModal() == .alertFirstButtonReturn { settings() }
   }
   let learn = NSMenuItem(title: "", action: #selector(begin), keyEquivalent: "")
@@ -237,28 +229,28 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     start = nil
     candidate = nil
     seen = nil
-    learn.title = "学习设备 · 手机蓝牙已开启"
+    learn.title = tr("学习设备 · 手机蓝牙已开启")
     learn.isEnabled = true
     toggle.isEnabled = true
-    note("未学习")
+    note(tr("未学习"))
   }
   @objc func begin() {
     guard start == nil else { return }
     guard !enabled else {
-      note("请先停用自动保护")
+      note(tr("请先停用自动保护"))
       return
     }
     reset()
     if samples.count == 3 { cancelLearning() }
     guard central.isScanning, !sleeping else {
-      note("扫描不可用，请检查 Mac 蓝牙权限")
+      note(tr("扫描不可用，请检查 Mac 蓝牙权限"))
       return
     }
 
     learn.isEnabled = false
     samples.append(Sample())
     start = now
-    note("第 \(samples.count) 段采集中，保持手机状态 15 秒")
+    note(tr("第 %@ 段采集中，保持手机状态 15 秒", samples.count))
   }
   func tick() {
     history.expire()
@@ -273,8 +265,8 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     }
     guard let start else {
       if let candidate, let seen {
-        let type = candidate.hasPrefix("id:") ? "设备标识候选" : "广播格式弱候选"
-        note(type + (now - seen <= seconds ? " · 附近" : " · 暂未收到"))
+        let type = candidate.hasPrefix("id:") ? tr("设备标识候选") : tr("广播格式弱候选")
+        note(type + (now - seen <= seconds ? tr(" · 附近") : tr(" · 暂未收到")))
       }
       return
     }
@@ -284,12 +276,12 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     let count = samples.last!.ids.keys.filter { $0.hasPrefix("id:") }.count
     guard count > 0 else {
       cancelLearning()
-      note("没有收到广播，请检查权限后重试")
+      note(tr("没有收到广播，请检查权限后重试"))
       return
     }
-    note("第 \(samples.count) 段完成 · \(count) 个广播标识")
+    note(tr("第 %@ 段完成 · %@ 个广播标识", samples.count, count))
     if samples.count < 3 {
-      learn.title = samples.count == 1 ? "手机蓝牙已关闭 · 采集第二段" : "手机蓝牙已重新开启 · 采集第三段"
+      learn.title = samples.count == 1 ? tr("手机蓝牙已关闭 · 采集第二段") : tr("手机蓝牙已重新开启 · 采集第三段")
       return
     }
     let hits = samples[0].candidates(off: samples[1], again: samples[2])
@@ -299,7 +291,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
       seen = now - 3601
 
     } else {
-      note("候选 \(hits.count) 个，无法唯一识别，请重试")
+      note(tr("候选 %@ 个，无法唯一识别，请重试", hits.count))
     }
   }
   func observe(_ p: CBPeripheral, _ data: [String: Any]) {
@@ -402,35 +394,35 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
       guard let lib = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY),
         let entry = dlsym(lib, "SACLockScreenImmediate")
       else {
-        fail("系统锁屏接口不可用")
+        fail(tr("系统锁屏接口不可用"))
         return
       }
       defer { dlclose(lib) }
       let request = unsafeBitCast(entry, to: (@convention(c) () -> Int32).self)
-      if request() != 0 { fail("系统未接受锁屏请求") }
+      if request() != 0 { fail(tr("系统未接受锁屏请求")) }
     case .sleep, .display:
       let task = Process()
       task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
       task.arguments = [choice == .sleep ? "sleepnow" : "displaysleepnow"]
       task.terminationHandler = { task in
         if task.terminationStatus != 0 {
-          DispatchQueue.main.async { fail("执行失败 · " + choice.rawValue) }
+          DispatchQueue.main.async { fail(tr("执行失败 · ") + tr(choice.rawValue)) }
         }
       }
-      do { try task.run() } catch { fail("无法启动 pmset") }
+      do { try task.run() } catch { fail(tr("无法启动 pmset")) }
     }
   }
   @objc func settings() {
     let alert = NSAlert()
-    alert.messageText = "保护设置"
-    alert.informativeText = "多个名称用逗号分隔，任一在线即可阻止离席锁屏。更改设备后需重新开启保护。时间单位为秒。启用兜底后，长时间无操作会锁屏，包括手机在线或蓝牙不可用时。仅模拟模式不会锁屏。"
-    let labels = ["设备名称", "蓝牙检测间隔", "失联确认时间", "用户空闲时间", "离席倒计时", "解锁保护时间", "长时间空闲兜底"]
+    alert.messageText = tr("设备与保护")
+    alert.informativeText = tr("多个名称用逗号分隔，任一在线即可阻止离席锁屏。更改设备后需重新开启保护。时间单位为秒。启用兜底后，长时间无操作会锁屏，包括手机在线或蓝牙不可用时。仅模拟模式不会锁屏。")
+    let labels = [tr("设备名称"), tr("蓝牙检测间隔"), tr("失联确认时间"), tr("用户空闲时间"), tr("离席倒计时"), tr("解锁保护时间"), tr("长时间空闲兜底")]
     let values = [
       names.joined(separator: ", "), String(Int(seconds)), String(Int(probeTimeout)), String(idleLimit),
       String(lockDelay), String(grace), String(fallback == 0 ? 300 : fallback),
     ]
     let fields = values.map { NSTextField(string: $0) }
-    fields[0].placeholderString = "手机, 手表"
+    fields[0].placeholderString = tr("手机, 手表")
     let box = NSView(frame: NSRect(x: 0, y: 0, width: 446, height: 278))
     for (i, field) in fields.enumerated() {
       let y = 248 - i * 35
@@ -441,26 +433,26 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
       box.addSubview(label)
       box.addSubview(field)
     }
-    let useFallback = NSButton(checkboxWithTitle: "启用长时间空闲兜底", target: nil, action: nil)
+    let useFallback = NSButton(checkboxWithTitle: tr("启用长时间空闲兜底"), target: nil, action: nil)
     useFallback.state = fallback > 0 ? .on : .off
     useFallback.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
     box.addSubview(useFallback)
     alert.accessoryView = box
-    alert.addButton(withTitle: "保存")
-    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: tr("保存"))
+    alert.addButton(withTitle: tr("取消"))
     alert.window.appearance = NSAppearance(named: .darkAqua)
     NSApp.activate(ignoringOtherApps: true)
     while alert.runModal() == .alertFirstButtonReturn {
       let targets = Watch.names(fields[0].stringValue)
       guard let target = targets.first else {
-        alert.messageText = "请填写至少一个蓝牙设备名称"
+        alert.messageText = tr("请填写至少一个蓝牙设备名称")
         continue
       }
       let n = fields.dropFirst().compactMap { Int($0.stringValue) }
       guard n.count == 6, n.prefix(4).allSatisfy({ (1...3600).contains($0) }),
         (0...3600).contains(n[4]), (1...86400).contains(n[5])
       else {
-        alert.messageText = "检查秒数：1–3600，解锁保护可为 0，兜底最长 86400"
+        alert.messageText = tr("检查秒数：1–3600，解锁保护可为 0，兜底最长 86400")
         continue
       }
       let changed = targets != names
@@ -470,7 +462,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
           defaults.string(forKey: bindingKey(item)) == nil &&
             Set(paired.filter { Watch.matches($0.name, item) }.compactMap { $0.addressString }).count > 1
         }) {
-          alert.messageText = "有多个同名设备，请先在系统中区分名称"
+          alert.messageText = tr("有多个同名设备，请先在系统中区分名称")
           continue
         }
       }

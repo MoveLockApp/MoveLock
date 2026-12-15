@@ -127,3 +127,10 @@ struct Protection {
     return nil
   }
 }
+
+// Keep stored action and history identifiers independent of the display language.
+func tr(_ key: String, _ values: Any...) -> String {
+  let format = Bundle.main.localizedString(forKey: key, value: nil, table: nil)
+  guard !values.isEmpty else { return format }
+  return String(format: format, arguments: values.map { String(describing: $0) as NSString })
+}

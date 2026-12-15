@@ -63,7 +63,7 @@ final class Dashboard: NSObject {
   let idleText = NSTextField(labelWithString: "")
   let mode = NSPopUpButton()
   let toggle = NSSwitch()
-  let pause = NSButton(title: "暂停保护", target: nil, action: nil)
+  let pause = NSButton(title: tr("暂停保护"), target: nil, action: nil)
   let label = NSTextField(labelWithString: "")
   final class Tracker {
     var schedule = ProbeSchedule()
@@ -120,10 +120,14 @@ final class Dashboard: NSObject {
     add(brand, 18, 572, 51, 51)
     text(NSTextField(labelWithString: "MoveLock"), 73, 580, 184, 21, .white, .bold)
     let settings = NSButton(
-      title: " 设置",
+      title: tr(" 设备与保护"),
       image: NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)!,
       target: owner, action: #selector(owner.settings))
-    add(settings, 408, 581, 94, 32)
+    settings.bezelColor = NSColor(srgbRed: 0.08, green: 0.38, blue: 0.49, alpha: 1)
+    settings.font = .systemFont(ofSize: 14, weight: .semibold)
+    settings.keyEquivalent = ","
+    settings.keyEquivalentModifierMask = .command
+    add(settings, 280, 578, 222, 38)
     text(label, 60, 524, 290, 12, mint, .semibold)
     text(state, 42, 476, 330, 29, .white, .bold)
     text(subtitle, 43, 446, 332, 13, .white.withAlphaComponent(0.88))
@@ -134,31 +138,31 @@ final class Dashboard: NSObject {
     }
     text(phone, 78, 365, 220, 15)
     text(connection, 296, 365, 180, 14, mint, .medium, right: true)
-    text(NSTextField(labelWithString: "键盘"), 78, 317, 120, 14)
-    text(NSTextField(labelWithString: "鼠标与触控板"), 78, 269, 180, 14)
+    text(NSTextField(labelWithString: tr("键盘")), 78, 317, 120, 14)
+    text(NSTextField(labelWithString: tr("鼠标与触控板")), 78, 269, 180, 14)
     text(keyboard, 202, 317, 274, 14, muted, .medium, right: true)
     text(mouse, 202, 269, 274, 14, muted, .medium, right: true)
     text(idleText, 43, 211, 204, 13, muted)
     text(progress, 242, 211, 235, 13, .white, .semibold, right: true)
-    text(NSTextField(labelWithString: "自动保护"), 43, 108, 210, 16, .white, .semibold)
-    text(NSTextField(labelWithString: "离席动作"), 43, 80, 108, 13, muted)
-    mode.addItems(withTitles: Action.allCases.map { $0.rawValue })
-    mode.selectItem(withTitle: owner.action.rawValue)
+    text(NSTextField(labelWithString: tr("自动保护")), 43, 108, 210, 16, .white, .semibold)
+    text(NSTextField(labelWithString: tr("离席动作")), 43, 80, 108, 13, muted)
+    mode.addItems(withTitles: Action.allCases.map { tr($0.rawValue) })
+    mode.selectItem(at: Action.allCases.firstIndex(of: owner.action)!)
     mode.target = self
     mode.action = #selector(selectMode)
-    add(mode, 118, 79, 146, 27)
+    add(mode, 144, 79, 164, 27)
     toggle.target = owner
     toggle.action = #selector(owner.change)
-    toggle.setAccessibilityLabel("自动保护")
+    toggle.setAccessibilityLabel(tr("自动保护"))
     add(toggle, 433, 96, 46, 28)
     pause.target = self
     pause.action = #selector(pauseClick)
     add(pause, 18, 17, 145, 34)
     let log = NSButton(
-      title: " 保护历史",
+      title: tr(" 保护历史"),
       image: NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)!,
       target: owner, action: #selector(owner.records))
-    add(log, 384, 17, 118, 34)
+    add(log, 342, 17, 160, 34)
     updateIcon(muted)
   }
 
@@ -176,7 +180,7 @@ final class Dashboard: NSObject {
     owner.item.button?.image = icon
   }
   @objc func selectMode() {
-    owner.defaults.set(mode.titleOfSelectedItem, forKey: "action")
+    owner.defaults.set(Action.allCases[mode.indexOfSelectedItem].rawValue, forKey: "action")
     cancel()
     update()
   }
@@ -215,6 +219,13 @@ final class Dashboard: NSObject {
     else { return nil }
     return (k, m)
   }
+  func linkTitle(_ value: String) -> String {
+    if value.hasPrefix("探测中 · "), let seconds = value.split(separator: " ").dropFirst(2).first {
+      return tr("探测中 · %@ 秒", seconds)
+    }
+    return tr(value)
+  }
+
   func link(_ now: Double) -> String {
     guard owner.central.state == .poweredOn else {
       confirmed = false
@@ -231,7 +242,7 @@ final class Dashboard: NSObject {
     let states = trackers.values.map { ($0.seenPhone, $0.confirmed) }
     seenPhone = states.contains { $0.0 }
     confirmed = Watch.away(states)
-    let details = zip(names, labels).map { $0 + " · " + $1 }.joined(separator: "\n")
+    let details = zip(names, labels).map { $0 + " · " + linkTitle($1) }.joined(separator: "\n")
     phone.toolTip = details
     connection.toolTip = details
     if labels.count == 1 { return labels[0] }
@@ -343,89 +354,89 @@ final class Dashboard: NSObject {
         trigger: result == .fallback ? .idle : .phone, idle: idle)
     }
     let active = idle < owner.idleLimit
-    var headline = "正在保护"
-    var info = active ? "用户活跃 · 最近一次操作距今 \(idle) 秒" : "设备在线 · 未达到离席条件"
+    var headline = tr("正在保护")
+    var info = active ? tr("用户活跃 · 最近一次操作距今 %@ 秒", idle) : tr("设备在线 · 未达到离席条件")
     var tint = mint
     var symbol = "checkmark.shield.fill"
     if owner.name.isEmpty {
-      headline = "设置你的手机"
-      info = "点击右上角设置，填写手机蓝牙名称"
+      headline = tr("添加随身设备")
+      info = tr("点击右上角“设备与保护”，添加蓝牙设备")
       tint = sky
       symbol = "iphone"
     } else if !enabled || owner.paused {
-      headline = enabled ? "保护已暂停" : "自动保护已关闭"
+      headline = enabled ? tr("保护已暂停") : tr("自动保护已关闭")
       info =
         enabled
-        ? "剩余 \(max(1,Int(ceil((owner.pauseEnd-Date().timeIntervalSince1970)/60)))) 分钟 · 可随时恢复"
-        : "仅显示检测状态，不执行离席动作"
+        ? tr("剩余 %@ 分钟 · 可随时恢复", max(1,Int(ceil((owner.pauseEnd-Date().timeIntervalSince1970)/60))))
+        : tr("仅显示检测状态，不执行离席动作")
       tint = muted
       symbol = "pause.circle.fill"
     } else if !running {
-      headline = grace > 0 ? "解锁保护 · \(grace) 秒" : "保护待命"
-      info = ages == nil ? "无法读取键鼠空闲时间" : "当前暂停执行离席动作"
+      headline = grace > 0 ? tr("解锁保护 · %@ 秒", grace) : tr("保护待命")
+      info = ages == nil ? tr("无法读取键鼠空闲时间") : tr("当前暂停执行离席动作")
       symbol = "shield"
       tint = sky
     } else if case .counting(let left) = phase {
       let automatic =
         protection.reason == .fallback && owner.action != .simulate ? Action.lock : owner.action
-      headline = "\(left) 秒后" + automatic.rawValue
-      info = (protection.reason == .fallback ? "长时间空闲" : "设备已失联") + " · 操作键鼠即可取消"
+      headline = tr("%@ 秒后", left) + tr(automatic.rawValue)
+      info = (protection.reason == .fallback ? tr("长时间空闲") : tr("设备已失联")) + tr(" · 操作键鼠即可取消")
       tint = .systemOrange
       symbol = "timer"
     } else if phase == .finished {
-      headline = issue.isEmpty ? (owner.action == .simulate ? "模拟完成" : "已发送请求") : "执行失败"
-      info = issue.isEmpty ? "等待下一次用户操作" : issue
+      headline = issue.isEmpty ? (owner.action == .simulate ? tr("模拟完成") : tr("已发送请求")) : tr("执行失败")
+      info = issue.isEmpty ? tr("等待下一次用户操作") : issue
       symbol = "shield"
     } else if confirmed {
-      headline = active ? "用户活跃" : "正在确认离席"
-      info = "设备已失联 · 空闲达到 \(owner.idleLimit) 秒后开始倒计时"
+      headline = active ? tr("用户活跃") : tr("正在确认离席")
+      info = tr("设备已失联 · 空闲达到 %@ 秒后开始倒计时", owner.idleLimit)
       tint = sky
       symbol = "keyboard"
     } else if linkText != "已连接" && linkText != "广播在线" {
-      headline = seenPhone && linkText.hasPrefix("探测") ? "正在确认离席" : "等待设备连接"
-      info = fallback > 0 ? "长时间空闲兜底已开启" : "仅在确认手机连接后启动离席保护"
+      headline = seenPhone && linkText.hasPrefix("探测") ? tr("正在确认离席") : tr("等待设备连接")
+      info = fallback > 0 ? tr("长时间空闲兜底已开启") : tr("仅在确认手机连接后启动离席保护")
       tint = .systemYellow
       symbol = "antenna.radiowaves.left.and.right"
       if linkText.contains("蓝牙") || linkText.contains("失败") {
-        headline = linkText
+        headline = linkTitle(linkText)
         tint = .systemRed
         symbol = "exclamationmark.shield.fill"
       }
     } else if fallback > 0 && !active {
-      info = "设备在线 · 空闲兜底还需 \(max(0,fallback-idle)) 秒"
+      info = tr("设备在线 · 空闲兜底还需 %@ 秒", max(0,fallback-idle))
     }
     if previous != headline {
       previous = headline
       state.stringValue = headline
     }
-    label.stringValue = enabled && !owner.paused ? "离席保护   /   " + owner.action.rawValue : "离席保护"
+    label.stringValue = enabled && !owner.paused ? tr("离席保护   /   ") + tr(owner.action.rawValue) : tr("离席保护")
     label.textColor = tint
     subtitle.stringValue = info
     emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     emblem.contentTintColor = tint
     let online = trackers.values.filter { ["已连接", "广播在线"].contains($0.lastLink) }.count
     phone.stringValue = owner.names.count > 1
-      ? "设备在线 \(online)/\(owner.names.count)" : (owner.name.isEmpty ? "手机蓝牙" : owner.name)
-    connection.stringValue = linkText
+      ? tr("设备在线 %@/%@", online, owner.names.count) : (owner.name.isEmpty ? tr("手机蓝牙") : owner.name)
+    connection.stringValue = linkTitle(linkText)
     connection.textColor = linkText == "已连接" || linkText == "广播在线" ? mint : .systemOrange
     func age(_ seconds: Double) -> String {
-      if ages == nil { return "不可用" }
-      if seconds < 1 { return "刚刚" }
-      return seconds < 60 ? "\(Int(seconds)) 秒前" : "\(Int(seconds/60)) 分钟前"
+      if ages == nil { return tr("不可用") }
+      if seconds < 1 { return tr("刚刚") }
+      return seconds < 60 ? tr("%@ 秒前", Int(seconds)) : tr("%@ 分钟前", Int(seconds/60))
     }
     keyboard.stringValue = age(k)
     mouse.stringValue = age(m)
-    idleText.stringValue = "用户空闲时间"
-    progress.stringValue = ages == nil ? "—" : "\(idle) 秒  /  \(owner.idleLimit) 秒"
+    idleText.stringValue = tr("用户空闲时间")
+    progress.stringValue = ages == nil ? "—" : tr("%@ 秒  /  %@ 秒", idle, owner.idleLimit)
     canvas.ratio = min(1, CGFloat(idle) / CGFloat(owner.idleLimit))
     canvas.tint = tint
     canvas.needsDisplay = true
     toggle.state = enabled ? .on : .off
-    pause.title = owner.paused ? "恢复保护…" : "暂停保护…"
+    pause.title = owner.paused ? tr("恢复保护…") : tr("暂停保护…")
     pause.isEnabled = enabled
     owner.status.title = headline
-    owner.detail.title = phone.stringValue + "  ·  " + linkText
-    owner.activity.title = "键鼠空闲  ·  \(idle) 秒"
+    owner.detail.title = phone.stringValue + "  ·  " + linkTitle(linkText)
+    owner.activity.title = tr("键鼠空闲  ·  %@ 秒", idle)
     owner.toggle.state = toggle.state
     owner.item.button?.toolTip = "MoveLock · " + headline
     updateIcon(tint)
