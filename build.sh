@@ -17,8 +17,8 @@ cat > MoveLock.app/Contents/Info.plist <<'PLIST'
 <key>CFBundleExecutable</key><string>MoveLock</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>MoveLock.icns</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>检测手机是否在附近，配合键鼠空闲时间判断离席。</string>
 </dict></plist>
 PLIST

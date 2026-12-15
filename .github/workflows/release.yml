@@ -1,0 +1,37 @@
+name: Release DMG
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./test.sh
+      - run: ./release.sh
+      - name: Publish verified DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw MoveLock.app/Contents/Info.plist)
+          test "$GITHUB_REF_NAME" = "v$version"
+          img="MoveLock-$version-macOS-universal.dmg"
+          cd build
+          shasum -a 256 -c "$img.sha256"
+          cat > notes.md <<END
+          **[下载 MoveLock 通用安装包](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$img)** · macOS 13+ · Apple 芯片与 Intel
+
+          支持多设备独立检测、键鼠共用空闲计时和首次使用指南。设备名称用逗号分隔。任一设备在线即可阻止离席锁屏，长时间空闲兜底独立生效。
+
+          打开 DMG，将 MoveLock 拖入“应用程序”。首次打开请允许蓝牙访问，建议先用“仅模拟”测试。
+
+          **本版未经 Apple 公证。** 如系统无法验证开发者，请先核对来源和校验值，再按 [首次打开说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) 操作。
+
+          SHA-256 · $(cut -d ' ' -f1 "$img.sha256")
+          END
+          gh release create "$GITHUB_REF_NAME" "$img" "$img.sha256" --verify-tag --title "MoveLock $GITHUB_REF_NAME · macOS 离席自动锁屏" --notes-file notes.md
