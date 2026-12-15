@@ -70,6 +70,10 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   let history = ProtectionHistory()
   lazy var historyWindow = HistoryWindow(history)
   lazy var dashboard = Dashboard(self)
+  @objc func reopenExisting(_ notification: Notification) {
+    DispatchQueue.main.async { self.openDashboard() }
+  }
+
   @objc func openDashboard() {
     dashboard.window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -123,6 +127,8 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
       defaults.set(address, forKey: bindingKey(name))
       defaults.removeObject(forKey: "deviceAddress")
     }
+    DistributedNotificationCenter.default().addObserver(
+      self, selector: #selector(reopenExisting(_:)), name: reopenNotification, object: nil)
     let menu = NSMenu()
     menu.autoenablesItems = false
     func add(_ label: String, _ symbol: String, _ selector: Selector?) -> NSMenuItem {
@@ -486,6 +492,20 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     }
   }
 }
+// Share one detector across installed, login and disk-image launches for this user.
+// Keep the descriptor open for the process lifetime. The kernel releases it on exit.
+let reopenNotification = Notification.Name("app.movelock.desktop.reopen")
+let lockPath = FileManager.default.temporaryDirectory
+  .appendingPathComponent("app.movelock.desktop.lock").path
+let instanceFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+guard instanceFD >= 0 else { exit(EXIT_FAILURE) }
+if flock(instanceFD, LOCK_EX | LOCK_NB) != 0 {
+  guard errno == EWOULDBLOCK else { exit(EXIT_FAILURE) }
+  DistributedNotificationCenter.default().postNotificationName(
+    reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
+  exit(EXIT_SUCCESS)
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let delegate = GuardApp()
