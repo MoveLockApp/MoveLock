@@ -1,0 +1,407 @@
+import Cocoa
+import IOBluetooth
+import os
+
+private let mint = NSColor(srgbRed: 0.29, green: 0.95, blue: 0.82, alpha: 1)
+private let sky = NSColor(srgbRed: 0.51, green: 0.79, blue: 1, alpha: 1)
+private let muted = NSColor(srgbRed: 0.68, green: 0.74, blue: 0.86, alpha: 1)
+private let logo = NSImage(
+  contentsOf: Bundle.main.url(forResource: "MoveLock", withExtension: "icns")!)!
+
+final class Backdrop: NSView {
+  var ratio: CGFloat = 0
+  var tint = mint
+  override func draw(_ dirtyRect: NSRect) {
+    func box(_ rect: NSRect, _ radius: CGFloat, _ color: NSColor) {
+      color.setFill()
+      NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+    }
+    NSGradient(
+      starting: NSColor(srgbRed: 0.045, green: 0.066, blue: 0.13, alpha: 1),
+      ending: NSColor(srgbRed: 0.08, green: 0.105, blue: 0.22, alpha: 1))?.draw(
+        in: bounds, angle: 80)
+    let banner = NSBezierPath(
+      roundedRect: NSRect(x: 22, y: 430, width: 476, height: 136), xRadius: 21, yRadius: 21)
+    NSGraphicsContext.saveGraphicsState()
+    banner.addClip()
+    NSGradient(colors: [
+      NSColor(srgbRed: 0.13, green: 0.13, blue: 0.42, alpha: 1),
+      NSColor(srgbRed: 0.10, green: 0.26, blue: 0.68, alpha: 1),
+      NSColor(srgbRed: 0.05, green: 0.48, blue: 0.60, alpha: 1),
+    ])?.draw(in: banner.bounds, angle: 15)
+    for r in stride(from: 35, to: 140, by: 18) {
+      tint.withAlphaComponent(0.33 - CGFloat(r) / 550).setStroke()
+      NSBezierPath(ovalIn: NSRect(x: 421 - r, y: 498 - r, width: 2 * r, height: 2 * r)).stroke()
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    box(NSRect(x: 44, y: 534, width: 8, height: 8), 4, tint)
+    for (y, h) in [(166, 248), (68, 82)] {
+      box(NSRect(x: 22, y: y, width: 476, height: h), 18, .white.withAlphaComponent(0.055))
+    }
+    for y in [351, 303, 255] {
+      box(NSRect(x: 44, y: y, width: 432, height: 1), 0, .white.withAlphaComponent(0.085))
+    }
+    box(NSRect(x: 44, y: 191, width: 432, height: 6), 3, .white.withAlphaComponent(0.12))
+    if ratio > 0 { box(NSRect(x: 44, y: 191, width: 432 * ratio, height: 6), 3, tint) }
+  }
+}
+
+final class Dashboard: NSObject {
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 520, height: 646),
+    styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered,
+    defer: false)
+  let canvas = Backdrop()
+  let state = NSTextField(labelWithString: "")
+  let subtitle = NSTextField(labelWithString: "")
+  let emblem = NSImageView()
+  let phone = NSTextField(labelWithString: "")
+  let connection = NSTextField(labelWithString: "")
+  let keyboard = NSTextField(labelWithString: "")
+  let mouse = NSTextField(labelWithString: "")
+  let progress = NSTextField(labelWithString: "")
+  let idleText = NSTextField(labelWithString: "")
+  let mode = NSPopUpButton()
+  let toggle = NSSwitch()
+  let pause = NSButton(title: "暂停保护", target: nil, action: nil)
+  let label = NSTextField(labelWithString: "")
+  var schedule = ProbeSchedule()
+  var confirmed = false
+  var seenPhone = false
+  var device: IOBluetoothDevice?
+  var retry = 0.0
+  var protection = Protection()
+  var fastPoll: Timer?
+  var issue = ""
+  var previous = ""
+  var iconColor: NSColor?
+  var lastLink = ""
+  var nextLinkCheck = 0.0
+  unowned let owner: GuardApp
+
+  init(_ owner: GuardApp) {
+    self.owner = owner
+    super.init()
+    window.title = "MoveLock"
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.isMovableByWindowBackground = true
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.contentView = canvas
+    window.center()
+    func add(_ v: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
+      v.frame = NSRect(x: x, y: y, width: w, height: h)
+      canvas.addSubview(v)
+    }
+    func text(
+      _ field: NSTextField, _ x: Int, _ y: Int, _ w: Int, _ size: CGFloat,
+      _ color: NSColor = .white, _ weight: NSFont.Weight = .medium, right: Bool = false
+    ) {
+      field.font = .monospacedDigitSystemFont(ofSize: size, weight: weight)
+      field.textColor = color
+      field.lineBreakMode = .byTruncatingTail
+      field.alignment = right ? .right : .left
+      add(field, x, y, w, Int(size * 1.4) + 3)
+    }
+    func symbol(_ name: String, _ x: Int, _ y: Int) {
+      let view = NSImageView(image: NSImage(systemSymbolName: name, accessibilityDescription: nil)!)
+      view.contentTintColor = sky
+      view.imageScaling = .scaleProportionallyUpOrDown
+      add(view, x, y, 21, 21)
+    }
+    let brand = NSImageView(image: logo)
+    add(brand, 18, 572, 51, 51)
+    text(NSTextField(labelWithString: "MoveLock"), 73, 580, 184, 21, .white, .bold)
+    let settings = NSButton(
+      title: " 设置",
+      image: NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)!,
+      target: owner, action: #selector(owner.settings))
+    add(settings, 408, 581, 94, 32)
+    text(label, 60, 524, 290, 12, mint, .semibold)
+    text(state, 42, 476, 330, 29, .white, .bold)
+    text(subtitle, 43, 446, 332, 13, .white.withAlphaComponent(0.88))
+    emblem.imageScaling = .scaleProportionallyUpOrDown
+    add(emblem, 393, 469, 56, 58)
+    for (idx, icon) in ["iphone", "keyboard", "computermouse"].enumerated() {
+      symbol(icon, 44, 369 - idx * 48)
+    }
+    text(phone, 78, 365, 220, 15)
+    text(connection, 296, 365, 180, 14, mint, .medium, right: true)
+    text(NSTextField(labelWithString: "键盘"), 78, 317, 120, 14)
+    text(NSTextField(labelWithString: "鼠标与触控板"), 78, 269, 180, 14)
+    text(keyboard, 202, 317, 274, 14, muted, .medium, right: true)
+    text(mouse, 202, 269, 274, 14, muted, .medium, right: true)
+    text(idleText, 43, 211, 204, 13, muted)
+    text(progress, 242, 211, 235, 13, .white, .semibold, right: true)
+    text(NSTextField(labelWithString: "自动保护"), 43, 108, 210, 16, .white, .semibold)
+    text(NSTextField(labelWithString: "离席动作"), 43, 80, 108, 13, muted)
+    mode.addItems(withTitles: Action.allCases.map { $0.rawValue })
+    mode.selectItem(withTitle: owner.action.rawValue)
+    mode.target = self
+    mode.action = #selector(selectMode)
+    add(mode, 118, 79, 146, 27)
+    toggle.target = owner
+    toggle.action = #selector(owner.change)
+    toggle.setAccessibilityLabel("自动保护")
+    add(toggle, 433, 96, 46, 28)
+    pause.target = self
+    pause.action = #selector(pauseClick)
+    add(pause, 18, 17, 145, 34)
+    let log = NSButton(
+      title: " 保护历史",
+      image: NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)!,
+      target: owner, action: #selector(owner.records))
+    add(log, 384, 17, 118, 34)
+    updateIcon(muted)
+  }
+
+  func updateIcon(_ color: NSColor) {
+    guard iconColor != color else { return }
+    iconColor = color
+    let icon = NSImage(size: NSSize(width: 25, height: 22), flipped: false) { _ in
+      logo.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22))
+      NSColor.black.withAlphaComponent(0.7).setFill()
+      NSBezierPath(ovalIn: NSRect(x: 15, y: 0, width: 9, height: 9)).fill()
+      color.setFill()
+      NSBezierPath(ovalIn: NSRect(x: 16, y: 1, width: 7, height: 7)).fill()
+      return true
+    }
+    owner.item.button?.image = icon
+  }
+  @objc func selectMode() {
+    owner.defaults.set(mode.titleOfSelectedItem, forKey: "action")
+    cancel()
+    update()
+  }
+  @objc func pauseClick() {
+    owner.pauseMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: pause.bounds.maxY), in: pause)
+  }
+  func cancel() {
+    protection = Protection()
+    fastPoll?.invalidate()
+    fastPoll = nil
+    issue = ""
+  }
+  func reset() {
+    cancel()
+    device = nil
+    retry = 0
+    nextLinkCheck = 0
+    lastLink = ""
+    schedule = ProbeSchedule()
+    confirmed = false
+    seenPhone = false
+  }
+  @objc(sdpQueryComplete:status:) func completed(_ sender: IOBluetoothDevice, status: IOReturn) {}
+  func inputAges() -> (Double, Double)? {
+    func elapsed(_ types: [CGEventType]) -> Double? {
+      let times = types.map {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+      }
+      guard let seconds = times.min(), seconds.isFinite, seconds >= 0, seconds < 1e10 else {
+        return nil
+      }
+      return seconds
+    }
+    guard let k = elapsed([.keyDown, .keyUp, .flagsChanged]),
+      let m = elapsed([
+        .mouseMoved, .scrollWheel, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+        .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+      ])
+    else { return nil }
+    return (k, m)
+  }
+  func link(_ now: Double) -> String {
+    guard owner.central.state == .poweredOn else {
+      confirmed = false
+      return owner.central.state == .unauthorized ? "蓝牙未授权" : "蓝牙不可用"
+    }
+    guard !owner.name.isEmpty else { return "未设置" }
+    let bound = owner.defaults.string(forKey: "deviceAddress")
+    if device == nil && now >= retry {
+      retry = now + 5
+      if let address = bound {
+        if let d = IOBluetoothDevice(addressString: address), d.isPaired(),
+          Watch.matches(d.name, owner.name)
+        {
+          device = d
+        }
+      } else {
+        let matches = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter {
+          Watch.matches($0.name, owner.name)
+        }
+        let addresses = Set(matches.compactMap { $0.addressString })
+        if addresses.count > 1 {
+          confirmed = false
+          return "设备重名"
+        }
+        if let address = addresses.first {
+          device = matches.first
+          owner.defaults.set(address, forKey: "deviceAddress")
+        }
+      }
+    }
+    guard let device else {
+      guard bound == nil, let last = owner.last, owner.central.isScanning else {
+        confirmed = false
+        return "等待连接"
+      }
+      seenPhone = true
+      confirmed = now - last >= owner.probeTimeout
+      return confirmed ? "已失联" : "广播在线"
+    }
+    if lastLink == "已连接", now < nextLinkCheck { return lastLink }
+    if device.isConnected() {
+      nextLinkCheck = now + owner.seconds
+      seenPhone = true
+      confirmed = false
+      if lastLink != "已连接" {
+        _ = schedule.step(now: now, connected: true, interval: owner.seconds)
+      }
+      return "已连接"
+    }
+    schedule.timeout = owner.probeTimeout
+    switch schedule.step(now: now, connected: false, interval: owner.seconds) {
+    case .request:
+      if device.performSDPQuery(self) != 0 {
+        schedule.started = nil
+        schedule.next = now + owner.seconds
+        confirmed = false
+        return "探测请求失败"
+      }
+    case .timeout: confirmed = seenPhone
+    default: break
+    }
+    if confirmed { return "已失联" }
+    if let remaining = schedule.remaining(at: now) { return "探测中 · \(remaining) 秒" }
+    return seenPhone ? "未连接" : "等待首次连接"
+  }
+
+  func update() {
+    let now = owner.now
+    let linkText =
+      owner.sleeping || owner.blocked || owner.busy || owner.inquiry != nil ? "暂停检测" : link(now)
+    if linkText != lastLink {
+      if !linkText.hasPrefix("探测中") || !lastLink.hasPrefix("探测中") {
+        os_log(
+          "MoveLock link=%{public}@ visible=%{public}d icon=%{public}d", linkText,
+          window.isVisible ? 1 : 0, owner.item.button?.image == nil ? 0 : 1)
+      }
+      lastLink = linkText
+    }
+    let ages = inputAges()
+    let (k, m) = ages ?? (0, 0)
+    let idle = Int(min(k, m))
+    let fallback = owner.fallback
+    let grace = Int(max(0, owner.graceEnd - now).rounded(.up))
+    let enabled = owner.enabled
+    let running =
+      enabled && !owner.paused && grace == 0 && ages != nil && !owner.blocked && !owner.sleeping
+      && !owner.busy && owner.inquiry == nil && NSApp.modalWindow == nil
+    let result = protection.evaluate(
+      now: now, keyboard: k, mouse: m, idleLimit: owner.idleLimit,
+      away: confirmed, fallback: fallback, delay: owner.lockDelay, allowed: running)
+    let phase = protection.countdown.phase
+    if case .counting = phase {
+      if fastPoll == nil {
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.update() }
+        RunLoop.main.add(timer, forMode: .common)
+        fastPoll = timer
+      }
+    } else {
+      fastPoll?.invalidate()
+      fastPoll = nil
+    }
+    if let result {
+      owner.performAction(
+        result == .fallback && owner.action != .simulate ? .lock : owner.action,
+        trigger: result == .fallback ? .idle : .phone, idle: idle)
+    }
+    let active = idle < owner.idleLimit
+    var headline = "正在保护"
+    var info = active ? "用户活跃 · 最近一次操作距今 \(idle) 秒" : "手机在线 · 未达到离席条件"
+    var tint = mint
+    var symbol = "checkmark.shield.fill"
+    if owner.name.isEmpty {
+      headline = "设置你的手机"
+      info = "点击右上角设置，填写手机蓝牙名称"
+      tint = sky
+      symbol = "iphone"
+    } else if !enabled || owner.paused {
+      headline = enabled ? "保护已暂停" : "自动保护已关闭"
+      info =
+        enabled
+        ? "剩余 \(max(1,Int(ceil((owner.pauseEnd-Date().timeIntervalSince1970)/60)))) 分钟 · 可随时恢复"
+        : "仅显示检测状态，不执行离席动作"
+      tint = muted
+      symbol = "pause.circle.fill"
+    } else if !running {
+      headline = grace > 0 ? "解锁保护 · \(grace) 秒" : "保护待命"
+      info = ages == nil ? "无法读取键鼠空闲时间" : "当前暂停执行离席动作"
+      symbol = "shield"
+      tint = sky
+    } else if case .counting(let left) = phase {
+      let automatic =
+        protection.reason == .fallback && owner.action != .simulate ? Action.lock : owner.action
+      headline = "\(left) 秒后" + automatic.rawValue
+      info = (protection.reason == .fallback ? "长时间空闲" : "手机已失联") + " · 操作键鼠即可取消"
+      tint = .systemOrange
+      symbol = "timer"
+    } else if phase == .finished {
+      headline = issue.isEmpty ? (owner.action == .simulate ? "模拟完成" : "已发送请求") : "执行失败"
+      info = issue.isEmpty ? "等待下一次用户操作" : issue
+      symbol = "shield"
+    } else if confirmed {
+      headline = active ? "用户活跃" : "正在确认离席"
+      info = "手机已失联 · 空闲达到 \(owner.idleLimit) 秒后开始倒计时"
+      tint = sky
+      symbol = "keyboard"
+    } else if linkText != "已连接" && linkText != "广播在线" {
+      headline = seenPhone && linkText.hasPrefix("探测") ? "正在确认离席" : "等待手机连接"
+      info = fallback > 0 ? "长时间空闲兜底已开启" : "仅在确认手机连接后启动离席保护"
+      tint = .systemYellow
+      symbol = "antenna.radiowaves.left.and.right"
+      if linkText.contains("蓝牙") || linkText.contains("失败") {
+        headline = linkText
+        tint = .systemRed
+        symbol = "exclamationmark.shield.fill"
+      }
+    } else if fallback > 0 && !active {
+      info = "手机在线 · 空闲兜底还需 \(max(0,fallback-idle)) 秒"
+    }
+    if previous != headline {
+      previous = headline
+      state.stringValue = headline
+    }
+    label.stringValue = enabled && !owner.paused ? "离席保护   /   " + owner.action.rawValue : "离席保护"
+    label.textColor = tint
+    subtitle.stringValue = info
+    emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    emblem.contentTintColor = tint
+    phone.stringValue = owner.name.isEmpty ? "手机蓝牙" : owner.name
+    connection.stringValue = linkText
+    connection.textColor = linkText == "已连接" || linkText == "广播在线" ? mint : .systemOrange
+    func age(_ seconds: Double) -> String {
+      if ages == nil { return "不可用" }
+      if seconds < 1 { return "刚刚" }
+      return seconds < 60 ? "\(Int(seconds)) 秒前" : "\(Int(seconds/60)) 分钟前"
+    }
+    keyboard.stringValue = age(k)
+    mouse.stringValue = age(m)
+    idleText.stringValue = "用户空闲时间"
+    progress.stringValue = ages == nil ? "—" : "\(idle) 秒  /  \(owner.idleLimit) 秒"
+    canvas.ratio = min(1, CGFloat(idle) / CGFloat(owner.idleLimit))
+    canvas.tint = tint
+    canvas.needsDisplay = true
+    toggle.state = enabled ? .on : .off
+    pause.title = owner.paused ? "恢复保护…" : "暂停保护…"
+    pause.isEnabled = enabled
+    owner.status.title = headline
+    owner.detail.title = phone.stringValue + "  ·  " + linkText
+    owner.activity.title = "键鼠空闲  ·  \(idle) 秒"
+    owner.toggle.state = toggle.state
+    owner.item.button?.toolTip = "MoveLock · " + headline
+    updateIcon(tint)
+  }
+}

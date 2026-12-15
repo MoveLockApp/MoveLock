@@ -1,0 +1,10 @@
+.DS_Store
+build/
+*.app/
+*.dmg
+*.zip
+*.log
+*.xcuserstate
+.env*
+*.p12
+*.pem
