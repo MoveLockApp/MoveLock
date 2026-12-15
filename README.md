@@ -14,7 +14,7 @@
 
 [下载最新版 DMG](https://github.com/MoveLockApp/MoveLock/releases/latest) · macOS 13 及以上 · Apple 芯片和 Intel 通用
 
-1. 在发布页的 Assets 中下载以 `.dmg` 结尾的文件。可同时下载同名 `.sha256` 文件，在终端进入下载目录，运行 `shasum -a 256 -c MoveLock-0.2.0-macOS-universal.dmg.sha256`，确认显示 OK。其他版本请替换文件名。
+1. 在发布页的 Assets 中下载以 `.dmg` 结尾的文件。可同时下载同名 `.sha256` 文件，在终端进入下载目录，运行 `shasum -a 256 -c MoveLock-0.3.0-macOS-universal.dmg.sha256`，确认显示 OK。其他版本请替换文件名。
 2. 双击 DMG，把 MoveLock 拖到 Applications，推出磁盘映像，从“应用程序”打开 MoveLock。
 3. **此版本使用临时签名，未经 Apple 公证。** 如果 macOS 提示无法验证开发者，请先确认来源可信、校验通过。尝试打开后，在“系统设置 → 隐私与安全性”下方找到 MoveLock，点击“仍要打开”，按提示确认。若提示包含恶意软件或文件损坏，请停止安装。无需关闭系统安全保护。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
 4. 允许蓝牙访问。若曾拒绝，可在“系统设置 → 隐私与安全性 → 蓝牙”中允许 MoveLock。需要登录自启时，在“系统设置 → 通用 → 登录项”中添加已安装的应用。
