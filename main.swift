@@ -85,7 +85,11 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   let toggle = NSMenuItem(title: "", action: #selector(change), keyEquivalent: "")
   var central: CBCentralManager!
   var sleeping = false
-  var last: Double?
+  var broadcasts = [String: Double]()
+  var names: [String] { defaults.stringArray(forKey: "targets") ?? (name.isEmpty ? [] : [name]) }
+  func bindingKey(_ target: String) -> String {
+    "deviceAddress." + target.lowercased()
+  }
   var now: Double { ProcessInfo.processInfo.systemUptime }
   var name: String { defaults.string(forKey: "target") ?? "" }
   var seconds: Double { defaults.double(forKey: "seconds") }
@@ -115,6 +119,10 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
       "idleLimit": 10, "grace": 30,
       "lockDelay": 5, "seconds": 3.0, "probeTimeout": 10.0,
     ])
+    if !name.isEmpty, let address = defaults.string(forKey: "deviceAddress") {
+      defaults.set(address, forKey: bindingKey(name))
+      defaults.removeObject(forKey: "deviceAddress")
+    }
     let menu = NSMenu()
     menu.autoenablesItems = false
     func add(_ label: String, _ symbol: String, _ selector: Selector?) -> NSMenuItem {
@@ -144,6 +152,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     menu.addItem(.separator())
     _ = add("打开主窗口", "macwindow", #selector(openDashboard))
     _ = add("保护历史", "clock", #selector(records))
+    _ = add("使用指南", "questionmark.circle", #selector(guide))
     let tools = NSMenu()
     tools.autoenablesItems = false
     add("蓝牙工具", "antenna.radiowaves.left.and.right", nil).submenu = tools
@@ -188,6 +197,26 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     central = CBCentralManager(delegate: self, queue: nil)
     openDashboard()
     dashboard.update()
+    if name.isEmpty && !defaults.bool(forKey: "guideShown") {
+      defaults.set(true, forKey: "guideShown")
+      DispatchQueue.main.async { self.guide() }
+    }
+  }
+  @objc func guide() {
+    let alert = NSAlert()
+    alert.messageText = "开始使用 MoveLock"
+    alert.informativeText = """
+    1. 允许蓝牙访问，建议先在 Mac 上配对随身设备。打开设置，输入蓝牙名称，多个名称用逗号分隔。
+
+    2. 选择“仅模拟”，开启自动保护。确认设备在线后，带走设备并停止操作键鼠，在保护历史的“模拟”中查看结果。
+
+    3. 本次解锁后连接过的设备全部失联且键鼠空闲才开始离席倒计时。任一设备恢复或操作键鼠即可取消。长时间空闲兜底可独立触发。
+
+    4. 确认稳定后再选“锁定屏幕”。关闭窗口后仍可从菜单栏打开此指南。
+    """
+    alert.addButton(withTitle: "打开设置")
+    alert.addButton(withTitle: "知道了")
+    if alert.runModal() == .alertFirstButtonReturn { settings() }
   }
   let learn = NSMenuItem(title: "", action: #selector(begin), keyEquivalent: "")
   let report = NSMenuItem()
@@ -292,7 +321,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     }
   }
   func reset() {
-    last = nil
+    broadcasts.removeAll()
     dashboard.reset()
   }
   @objc func screenLocked() {
@@ -302,12 +331,12 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   @objc func displaySlept() { history.observe(.display) }
   @objc func locked() {
     blocked = true
-    dashboard.reset()
+    reset()
   }
   @objc func unlocked() {
     blocked = false
     graceEnd = now + Double(grace)
-    dashboard.reset()
+    reset()
   }
   @objc func sleepStart() {
     history.observe(.sleep)
@@ -334,10 +363,11 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     advertisementData: [String: Any], rssi RSSI: NSNumber
   ) {
     observe(peripheral, advertisementData)
-    if !busy, !sleeping, central.isScanning,
-      Watch.matches(advertisementData[CBAdvertisementDataLocalNameKey] as? String, name)
+    if !busy, !blocked, !sleeping, central.isScanning,
+      let local = advertisementData[CBAdvertisementDataLocalNameKey] as? String,
+      let target = names.first(where: { Watch.matches(local, $0) })
     {
-      last = now
+      broadcasts[target] = now
     }
   }
   @objc func change() {
@@ -393,20 +423,20 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   @objc func settings() {
     let alert = NSAlert()
     alert.messageText = "保护设置"
-    alert.informativeText = "时间单位为秒。键盘和鼠标共用空闲时间。启用兜底后，长时间无操作会锁屏，包括手机在线或蓝牙不可用时。仅模拟模式不会锁屏。"
+    alert.informativeText = "多个名称用逗号分隔，任一在线即可阻止离席锁屏。更改设备后需重新开启保护。时间单位为秒。启用兜底后，长时间无操作会锁屏，包括手机在线或蓝牙不可用时。仅模拟模式不会锁屏。"
     let labels = ["设备名称", "蓝牙检测间隔", "失联确认时间", "用户空闲时间", "离席倒计时", "解锁保护时间", "长时间空闲兜底"]
     let values = [
-      name, String(Int(seconds)), String(Int(probeTimeout)), String(idleLimit),
+      names.joined(separator: ", "), String(Int(seconds)), String(Int(probeTimeout)), String(idleLimit),
       String(lockDelay), String(grace), String(fallback == 0 ? 300 : fallback),
     ]
     let fields = values.map { NSTextField(string: $0) }
-    fields[0].placeholderString = "手机蓝牙名称"
-    let box = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: 278))
+    fields[0].placeholderString = "手机, 手表"
+    let box = NSView(frame: NSRect(x: 0, y: 0, width: 446, height: 278))
     for (i, field) in fields.enumerated() {
       let y = 248 - i * 35
       let label = NSTextField(labelWithString: labels[i])
       label.frame = NSRect(x: 0, y: y + 2, width: 145, height: 22)
-      field.frame = NSRect(x: 150, y: y, width: 174, height: 26)
+      field.frame = NSRect(x: 150, y: y, width: 290, height: 26)
       field.setAccessibilityLabel(labels[i])
       box.addSubview(label)
       box.addSubview(field)
@@ -421,30 +451,37 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     alert.window.appearance = NSAppearance(named: .darkAqua)
     NSApp.activate(ignoringOtherApps: true)
     while alert.runModal() == .alertFirstButtonReturn {
-      let target = fields[0].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      let targets = Watch.names(fields[0].stringValue)
+      guard let target = targets.first else {
+        alert.messageText = "请填写至少一个蓝牙设备名称"
+        continue
+      }
       let n = fields.dropFirst().compactMap { Int($0.stringValue) }
-      guard !target.isEmpty, n.count == 6, n.prefix(4).allSatisfy({ (1...3600).contains($0) }),
+      guard n.count == 6, n.prefix(4).allSatisfy({ (1...3600).contains($0) }),
         (0...3600).contains(n[4]), (1...86400).contains(n[5])
       else {
         alert.messageText = "检查秒数：1–3600，解锁保护可为 0，兜底最长 86400"
         continue
       }
-      let changed = !Watch.matches(target, name)
+      let changed = targets != names
       if central.state == .poweredOn {
-        let matches = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter {
-          Watch.matches($0.name, target)
-        }
-        let addresses = Set(matches.compactMap { $0.addressString })
-        if addresses.count > 1 && (changed || defaults.string(forKey: "deviceAddress") == nil) {
+        let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []
+        if targets.contains(where: { item in
+          defaults.string(forKey: bindingKey(item)) == nil &&
+            Set(paired.filter { Watch.matches($0.name, item) }.compactMap { $0.addressString }).count > 1
+        }) {
           alert.messageText = "有多个同名设备，请先在系统中区分名称"
           continue
         }
       }
       if changed {
-        defaults.removeObject(forKey: "deviceAddress")
+        for old in names where !targets.contains(where: { Watch.matches(old, $0) }) {
+          defaults.removeObject(forKey: bindingKey(old))
+        }
         defaults.set(false, forKey: "enabled")
         cancelLearning()
       }
+      defaults.set(targets, forKey: "targets")
       defaults.set(target, forKey: "target")
       for (key, value) in zip(["seconds", "probeTimeout", "idleLimit", "lockDelay", "grace"], n) {
         defaults.set(value, forKey: key)

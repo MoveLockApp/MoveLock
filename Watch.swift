@@ -1,4 +1,18 @@
+import Foundation
+
 enum Watch {
+  static func names(_ input: String) -> [String] {
+    var keys = Set<String>()
+    return input.components(separatedBy: CharacterSet(charactersIn: ",，"))
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && keys.insert($0.lowercased()).inserted }
+  }
+
+  static func away(_ states: [(seen: Bool, lost: Bool)]) -> Bool {
+    let active = states.filter { $0.seen }
+    return !active.isEmpty && active.allSatisfy { $0.lost }
+  }
+
   static func matches(_ name: String?, _ target: String) -> Bool {
     !target.isEmpty && name?.lowercased() == target.lowercased()
   }

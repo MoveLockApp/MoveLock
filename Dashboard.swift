@@ -65,18 +65,24 @@ final class Dashboard: NSObject {
   let toggle = NSSwitch()
   let pause = NSButton(title: "暂停保护", target: nil, action: nil)
   let label = NSTextField(labelWithString: "")
-  var schedule = ProbeSchedule()
+  final class Tracker {
+    var schedule = ProbeSchedule()
+    var confirmed = false
+    var seenPhone = false
+    var device: IOBluetoothDevice?
+    var retry = 0.0
+    var lastLink = ""
+    var nextLinkCheck = 0.0
+  }
+  var trackers = [String: Tracker]()
   var confirmed = false
   var seenPhone = false
-  var device: IOBluetoothDevice?
-  var retry = 0.0
   var protection = Protection()
   var fastPoll: Timer?
   var issue = ""
   var previous = ""
   var iconColor: NSColor?
   var lastLink = ""
-  var nextLinkCheck = 0.0
   unowned let owner: GuardApp
 
   init(_ owner: GuardApp) {
@@ -185,11 +191,8 @@ final class Dashboard: NSObject {
   }
   func reset() {
     cancel()
-    device = nil
-    retry = 0
-    nextLinkCheck = 0
+    trackers.removeAll()
     lastLink = ""
-    schedule = ProbeSchedule()
     confirmed = false
     seenPhone = false
   }
@@ -218,64 +221,85 @@ final class Dashboard: NSObject {
       return owner.central.state == .unauthorized ? "蓝牙未授权" : "蓝牙不可用"
     }
     guard !owner.name.isEmpty else { return "未设置" }
-    let bound = owner.defaults.string(forKey: "deviceAddress")
-    if device == nil && now >= retry {
-      retry = now + 5
+    let names = owner.names
+    let labels = names.map { target -> String in
+      let tracker = trackers[target] ?? Tracker()
+      trackers[target] = tracker
+      tracker.lastLink = probe(target, tracker, now)
+      return tracker.lastLink
+    }
+    let states = trackers.values.map { ($0.seenPhone, $0.confirmed) }
+    seenPhone = states.contains { $0.0 }
+    confirmed = Watch.away(states)
+    let details = zip(names, labels).map { $0 + " · " + $1 }.joined(separator: "\n")
+    phone.toolTip = details
+    connection.toolTip = details
+    if labels.count == 1 { return labels[0] }
+    if labels.contains("已连接") { return "已连接" }
+    if labels.contains("广播在线") { return "广播在线" }
+    if confirmed { return "已失联" }
+    return labels.first(where: { $0.hasPrefix("探测") }) ?? labels.first ?? "未设置"
+  }
+
+  func probe(_ target: String, _ tracker: Tracker, _ now: Double) -> String {
+    let bound = owner.defaults.string(forKey: owner.bindingKey(target))
+    if tracker.device == nil && now >= tracker.retry {
+      tracker.retry = now + 5
       if let address = bound {
         if let d = IOBluetoothDevice(addressString: address), d.isPaired(),
-          Watch.matches(d.name, owner.name)
+          Watch.matches(d.name, target)
         {
-          device = d
+          tracker.device = d
         }
       } else {
         let matches = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter {
-          Watch.matches($0.name, owner.name)
+          Watch.matches($0.name, target)
         }
         let addresses = Set(matches.compactMap { $0.addressString })
         if addresses.count > 1 {
-          confirmed = false
+          tracker.confirmed = false
           return "设备重名"
         }
         if let address = addresses.first {
-          device = matches.first
-          owner.defaults.set(address, forKey: "deviceAddress")
+          tracker.device = matches.first
+          owner.defaults.set(address, forKey: owner.bindingKey(target))
         }
       }
     }
-    guard let device else {
-      guard bound == nil, let last = owner.last, owner.central.isScanning else {
-        confirmed = false
+    guard let device = tracker.device else {
+      guard bound == nil, let last = owner.broadcasts[target], owner.central.isScanning else {
+        tracker.confirmed = false
         return "等待连接"
       }
-      seenPhone = true
-      confirmed = now - last >= owner.probeTimeout
-      return confirmed ? "已失联" : "广播在线"
+      tracker.seenPhone = true
+      tracker.confirmed = now - last >= owner.probeTimeout
+      return tracker.confirmed ? "已失联" : "广播在线"
     }
-    if lastLink == "已连接", now < nextLinkCheck { return lastLink }
+    if tracker.lastLink == "已连接", now < tracker.nextLinkCheck { return tracker.lastLink }
     if device.isConnected() {
-      nextLinkCheck = now + owner.seconds
-      seenPhone = true
-      confirmed = false
-      if lastLink != "已连接" {
-        _ = schedule.step(now: now, connected: true, interval: owner.seconds)
+      tracker.nextLinkCheck = now + owner.seconds
+      tracker.seenPhone = true
+      tracker.confirmed = false
+      if tracker.lastLink != "已连接" {
+        _ = tracker.schedule.step(now: now, connected: true, interval: owner.seconds)
       }
       return "已连接"
     }
-    schedule.timeout = owner.probeTimeout
-    switch schedule.step(now: now, connected: false, interval: owner.seconds) {
+    tracker.schedule.timeout = owner.probeTimeout
+    switch tracker.schedule.step(now: now, connected: false, interval: owner.seconds) {
     case .request:
       if device.performSDPQuery(self) != 0 {
-        schedule.started = nil
-        schedule.next = now + owner.seconds
-        confirmed = false
+        tracker.schedule.started = nil
+        tracker.schedule.next = now + owner.seconds
+        tracker.confirmed = false
         return "探测请求失败"
       }
-    case .timeout: confirmed = seenPhone
+    case .timeout: tracker.confirmed = tracker.seenPhone
     default: break
     }
-    if confirmed { return "已失联" }
-    if let remaining = schedule.remaining(at: now) { return "探测中 · \(remaining) 秒" }
-    return seenPhone ? "未连接" : "等待首次连接"
+    if tracker.confirmed { return "已失联" }
+    if let remaining = tracker.schedule.remaining(at: now) { return "探测中 · \(remaining) 秒" }
+    return tracker.seenPhone ? "未连接" : "等待首次连接"
   }
 
   func update() {
@@ -320,7 +344,7 @@ final class Dashboard: NSObject {
     }
     let active = idle < owner.idleLimit
     var headline = "正在保护"
-    var info = active ? "用户活跃 · 最近一次操作距今 \(idle) 秒" : "手机在线 · 未达到离席条件"
+    var info = active ? "用户活跃 · 最近一次操作距今 \(idle) 秒" : "设备在线 · 未达到离席条件"
     var tint = mint
     var symbol = "checkmark.shield.fill"
     if owner.name.isEmpty {
@@ -345,7 +369,7 @@ final class Dashboard: NSObject {
       let automatic =
         protection.reason == .fallback && owner.action != .simulate ? Action.lock : owner.action
       headline = "\(left) 秒后" + automatic.rawValue
-      info = (protection.reason == .fallback ? "长时间空闲" : "手机已失联") + " · 操作键鼠即可取消"
+      info = (protection.reason == .fallback ? "长时间空闲" : "设备已失联") + " · 操作键鼠即可取消"
       tint = .systemOrange
       symbol = "timer"
     } else if phase == .finished {
@@ -354,11 +378,11 @@ final class Dashboard: NSObject {
       symbol = "shield"
     } else if confirmed {
       headline = active ? "用户活跃" : "正在确认离席"
-      info = "手机已失联 · 空闲达到 \(owner.idleLimit) 秒后开始倒计时"
+      info = "设备已失联 · 空闲达到 \(owner.idleLimit) 秒后开始倒计时"
       tint = sky
       symbol = "keyboard"
     } else if linkText != "已连接" && linkText != "广播在线" {
-      headline = seenPhone && linkText.hasPrefix("探测") ? "正在确认离席" : "等待手机连接"
+      headline = seenPhone && linkText.hasPrefix("探测") ? "正在确认离席" : "等待设备连接"
       info = fallback > 0 ? "长时间空闲兜底已开启" : "仅在确认手机连接后启动离席保护"
       tint = .systemYellow
       symbol = "antenna.radiowaves.left.and.right"
@@ -368,7 +392,7 @@ final class Dashboard: NSObject {
         symbol = "exclamationmark.shield.fill"
       }
     } else if fallback > 0 && !active {
-      info = "手机在线 · 空闲兜底还需 \(max(0,fallback-idle)) 秒"
+      info = "设备在线 · 空闲兜底还需 \(max(0,fallback-idle)) 秒"
     }
     if previous != headline {
       previous = headline
@@ -379,7 +403,9 @@ final class Dashboard: NSObject {
     subtitle.stringValue = info
     emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     emblem.contentTintColor = tint
-    phone.stringValue = owner.name.isEmpty ? "手机蓝牙" : owner.name
+    let online = trackers.values.filter { ["已连接", "广播在线"].contains($0.lastLink) }.count
+    phone.stringValue = owner.names.count > 1
+      ? "设备在线 \(online)/\(owner.names.count)" : (owner.name.isEmpty ? "手机蓝牙" : owner.name)
     connection.stringValue = linkText
     connection.textColor = linkText == "已连接" || linkText == "广播在线" ? mint : .systemOrange
     func age(_ seconds: Double) -> String {

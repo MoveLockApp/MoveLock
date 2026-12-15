@@ -5,6 +5,11 @@ import Foundation
     precondition(
       Watch.matches("PHONE", "phone") && !Watch.matches("phone2", "phone")
         && !Watch.matches(nil, "phone"))
+    precondition(Watch.names(" A，B, a , ,") == ["A", "B"])
+    precondition(!Watch.away([]) && !Watch.away([(false, false)]))
+    precondition(Watch.away([(true, true), (false, false)]))
+    precondition(Watch.away([(true, true), (true, true)]))
+    precondition(!Watch.away([(true, true), (true, false)]))
     var a = Sample()
     var b = Sample()
     var c = Sample()
