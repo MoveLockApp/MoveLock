@@ -6,7 +6,7 @@ private let mint = NSColor(srgbRed: 0.29, green: 0.95, blue: 0.82, alpha: 1)
 private let sky = NSColor(srgbRed: 0.51, green: 0.79, blue: 1, alpha: 1)
 private let muted = NSColor(srgbRed: 0.68, green: 0.74, blue: 0.86, alpha: 1)
 private let logo = NSImage(
-  contentsOf: Bundle.main.url(forResource: "MoveLock", withExtension: "icns")!)!
+  contentsOf: Bundle.main.url(forResource: "DashboardLogo", withExtension: "png")!)!
 
 final class Backdrop: NSView {
   var ratio: CGFloat = 0
@@ -80,7 +80,10 @@ final class Dashboard: NSObject {
   var protection = Protection()
   var fastPoll: Timer?
   var issue = ""
-  var previous = ""
+  private var lastSymbol = ""
+  private var displaying: Bool {
+    window.isVisible && !window.isMiniaturized && !owner.sleeping && !owner.blocked
+  }
   var iconColor: NSColor?
   var lastLink = ""
   unowned let owner: GuardApp
@@ -234,17 +237,26 @@ final class Dashboard: NSObject {
     guard !owner.name.isEmpty else { return "未设置" }
     let names = owner.names
     let labels = names.map { target -> String in
-      let tracker = trackers[target] ?? Tracker()
-      trackers[target] = tracker
+      let tracker: Tracker
+      if let existing = trackers[target] {
+        tracker = existing
+      } else {
+        tracker = Tracker()
+        trackers[target] = tracker
+      }
       tracker.lastLink = probe(target, tracker, now)
       return tracker.lastLink
     }
     let states = trackers.values.map { ($0.seenPhone, $0.confirmed) }
     seenPhone = states.contains { $0.0 }
     confirmed = Watch.away(states)
-    let details = zip(names, labels).map { $0 + " · " + linkTitle($1) }.joined(separator: "\n")
-    phone.toolTip = details
-    connection.toolTip = details
+    if displaying {
+      let details = zip(names, labels).map { $0 + " · " + linkTitle($1) }.joined(separator: "\n")
+      if phone.toolTip != details {
+        phone.toolTip = details
+        connection.toolTip = details
+      }
+    }
     if labels.count == 1 { return labels[0] }
     if labels.contains("已连接") { return "已连接" }
     if labels.contains("广播在线") { return "广播在线" }
@@ -253,7 +265,7 @@ final class Dashboard: NSObject {
   }
 
   func probe(_ target: String, _ tracker: Tracker, _ now: Double) -> String {
-    let bound = owner.defaults.string(forKey: owner.bindingKey(target))
+    let bound = tracker.device == nil ? owner.defaults.string(forKey: owner.bindingKey(target)) : nil
     if tracker.device == nil && now >= tracker.retry {
       tracker.retry = now + 5
       if let address = bound {
@@ -274,6 +286,7 @@ final class Dashboard: NSObject {
         if let address = addresses.first {
           tracker.device = matches.first
           owner.defaults.set(address, forKey: owner.bindingKey(target))
+          owner.syncScan()
         }
       }
     }
@@ -405,40 +418,62 @@ final class Dashboard: NSObject {
     } else if fallback > 0 && !active {
       info = tr("设备在线 · 空闲兜底还需 %@ 秒", max(0,fallback-idle))
     }
-    if previous != headline {
-      previous = headline
-      state.stringValue = headline
-    }
-    label.stringValue = enabled && !owner.paused ? tr("离席保护   /   ") + tr(owner.action.rawValue) : tr("离席保护")
-    label.textColor = tint
-    subtitle.stringValue = info
-    emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-    emblem.contentTintColor = tint
+    let names = owner.names
     let online = trackers.values.filter { ["已连接", "广播在线"].contains($0.lastLink) }.count
-    phone.stringValue = owner.names.count > 1
-      ? tr("设备在线 %@/%@", online, owner.names.count) : (owner.name.isEmpty ? tr("手机蓝牙") : owner.name)
-    connection.stringValue = linkTitle(linkText)
-    connection.textColor = linkText == "已连接" || linkText == "广播在线" ? mint : .systemOrange
+    let deviceTitle = names.count > 1
+      ? tr("设备在线 %@/%@", online, names.count) : (names.first ?? tr("手机蓝牙"))
+    let connectionTitle = linkTitle(linkText)
+    let detail = deviceTitle + "  ·  " + connectionTitle
+    let activity = tr("键鼠空闲  ·  %@ 秒", idle)
+    let switchState: NSControl.StateValue = enabled ? .on : .off
+    if owner.status.title != headline {
+      owner.status.title = headline
+      owner.item.button?.toolTip = "MoveLock · " + headline
+    }
+    if owner.detail.title != detail { owner.detail.title = detail }
+    if owner.activity.title != activity { owner.activity.title = activity }
+    if owner.toggle.state != switchState { owner.toggle.state = switchState }
+    updateIcon(tint)
+
+    // Detection, countdown, history and the status item stay live without a window.
+    guard displaying else { return }
+    func setText(_ field: NSTextField, _ value: String) {
+      if field.stringValue != value { field.stringValue = value }
+    }
+    setText(state, headline)
+    setText(label, enabled && !owner.paused ? tr("离席保护   /   ") + tr(owner.action.rawValue) : tr("离席保护"))
+    setText(subtitle, info)
+    if lastSymbol != symbol {
+      lastSymbol = symbol
+      emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+    if label.textColor != tint { label.textColor = tint }
+    if emblem.contentTintColor != tint { emblem.contentTintColor = tint }
+    setText(phone, deviceTitle)
+    setText(connection, connectionTitle)
+    let color = linkText == "已连接" || linkText == "广播在线" ? mint : NSColor.systemOrange
+    if connection.textColor != color { connection.textColor = color }
     func age(_ seconds: Double) -> String {
       if ages == nil { return tr("不可用") }
       if seconds < 1 { return tr("刚刚") }
       return seconds < 60 ? tr("%@ 秒前", Int(seconds)) : tr("%@ 分钟前", Int(seconds/60))
     }
-    keyboard.stringValue = age(k)
-    mouse.stringValue = age(m)
-    idleText.stringValue = tr("用户空闲时间")
-    progress.stringValue = ages == nil ? "—" : tr("%@ 秒  /  %@ 秒", idle, owner.idleLimit)
-    canvas.ratio = min(1, CGFloat(idle) / CGFloat(owner.idleLimit))
-    canvas.tint = tint
-    canvas.needsDisplay = true
-    toggle.state = enabled ? .on : .off
-    pause.title = owner.paused ? tr("恢复保护…") : tr("暂停保护…")
-    pause.isEnabled = enabled
-    owner.status.title = headline
-    owner.detail.title = phone.stringValue + "  ·  " + linkTitle(linkText)
-    owner.activity.title = tr("键鼠空闲  ·  %@ 秒", idle)
-    owner.toggle.state = toggle.state
-    owner.item.button?.toolTip = "MoveLock · " + headline
-    updateIcon(tint)
+    setText(keyboard, age(k))
+    setText(mouse, age(m))
+    setText(idleText, tr("用户空闲时间"))
+    setText(progress, ages == nil ? "—" : tr("%@ 秒  /  %@ 秒", idle, owner.idleLimit))
+    let ratio = min(1, CGFloat(idle) / CGFloat(owner.idleLimit))
+    if canvas.tint != tint {
+      canvas.tint = tint
+      canvas.needsDisplay = true
+    }
+    if canvas.ratio != ratio {
+      canvas.ratio = ratio
+      canvas.setNeedsDisplay(NSRect(x: 43, y: 190, width: 434, height: 8))
+    }
+    if toggle.state != switchState { toggle.state = switchState }
+    let pauseTitle = owner.paused ? tr("恢复保护…") : tr("暂停保护…")
+    if pause.title != pauseTitle { pause.title = pauseTitle }
+    if pause.isEnabled != enabled { pause.isEnabled = enabled }
   }
 }

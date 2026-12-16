@@ -1,6 +1,11 @@
 import Foundation
 
 enum Watch {
+  static func needsScan(sleeping: Bool, blocked: Bool, learning: Bool, unbound: Bool) -> Bool {
+    !sleeping && (learning || (!blocked && unbound))
+  }
+
+
   static func names(_ input: String) -> [String] {
     var keys = Set<String>()
     return input.components(separatedBy: CharacterSet(charactersIn: ",，"))

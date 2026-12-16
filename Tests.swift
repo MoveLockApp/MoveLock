@@ -10,6 +10,20 @@ import Foundation
     precondition(Watch.away([(true, true), (false, false)]))
     precondition(Watch.away([(true, true), (true, true)]))
     precondition(!Watch.away([(true, true), (true, false)]))
+    for asleep in [false, true] {
+      for locked in [false, true] {
+        for learning in [false, true] {
+          for unbound in [false, true] {
+            let scan = Watch.needsScan(sleeping: asleep, blocked: locked,
+                                       learning: learning, unbound: unbound)
+            if asleep { precondition(!scan) }
+            else if learning { precondition(scan) }
+            else if locked { precondition(!scan) }
+            else { precondition(scan == unbound) }
+          }
+        }
+      }
+    }
     var a = Sample()
     var b = Sample()
     var c = Sample()

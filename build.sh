@@ -8,6 +8,7 @@ for size in 16 32 128 256 512; do
     sips -z "$((size*2))" "$((size*2))" Assets/MoveLock.png --out "$base@2x.png" >/dev/null
 done
 iconutil -c icns build/MoveLock.iconset -o MoveLock.app/Contents/Resources/MoveLock.icns
+cp build/MoveLock.iconset/icon_128x128.png MoveLock.app/Contents/Resources/DashboardLogo.png
 cp -R Localization/*.lproj MoveLock.app/Contents/Resources/
 swiftc -module-cache-path build/cache -O Watch.swift History.swift HistoryWindow.swift Dashboard.swift main.swift -o MoveLock.app/Contents/MacOS/MoveLock
 cat > MoveLock.app/Contents/Info.plist <<'PLIST'

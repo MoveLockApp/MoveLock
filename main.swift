@@ -90,7 +90,13 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   var central: CBCentralManager!
   var sleeping = false
   var broadcasts = [String: Double]()
-  var names: [String] { defaults.stringArray(forKey: "targets") ?? (name.isEmpty ? [] : [name]) }
+  private var cachedNames: [String]?
+  var names: [String] {
+    if let cachedNames { return cachedNames }
+    let list = defaults.stringArray(forKey: "targets") ?? (name.isEmpty ? [] : [name])
+    cachedNames = list
+    return list
+  }
   func bindingKey(_ target: String) -> String {
     "deviceAddress." + target.lowercased()
   }
@@ -239,6 +245,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     learn.isEnabled = true
     toggle.isEnabled = true
     note(tr("未学习"))
+    syncScan()
   }
   @objc func begin() {
     guard start == nil else { return }
@@ -248,6 +255,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     }
     reset()
     if samples.count == 3 { cancelLearning() }
+    syncScan(startingLearning: true)
     guard central.isScanning, !sleeping else {
       note(tr("扫描不可用，请检查 Mac 蓝牙权限"))
       return
@@ -294,6 +302,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     cancelLearning()
     if hits.count == 1 {
       candidate = hits[0]
+      syncScan()
       seen = now - 3601
 
     } else {
@@ -330,11 +339,13 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   @objc func locked() {
     blocked = true
     reset()
+    syncScan()
   }
   @objc func unlocked() {
     blocked = false
     graceEnd = now + Double(grace)
     reset()
+    syncScan()
   }
   @objc func sleepStart() {
     history.observe(.sleep)
@@ -353,8 +364,23 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     reset()
     guard !sleeping, central.state == .poweredOn else { return }
     if central.isScanning { central.stopScan() }
-    central.scanForPeripherals(
-      withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+    syncScan()
+  }
+
+  // A bound target uses only its paired address. Learning still needs all advertisements.
+  func syncScan(startingLearning: Bool = false) {
+    guard let central, central.state == .poweredOn else { return }
+    let required = Watch.needsScan(
+      sleeping: sleeping, blocked: blocked,
+      learning: startingLearning || busy || candidate != nil,
+      unbound: names.contains { defaults.string(forKey: bindingKey($0)) == nil })
+    guard required != central.isScanning else { return }
+    if required {
+      central.scanForPeripherals(
+        withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+    } else {
+      central.stopScan()
+    }
   }
   func centralManager(
     _ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
@@ -485,7 +511,7 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
         defaults.set(value, forKey: key)
       }
       defaults.set(useFallback.state == .on ? n[5] : 0, forKey: "fallback")
-      if changed { scan() }
+      if changed { cachedNames = nil; scan() }
       dashboard.cancel()
       dashboard.update()
       break
