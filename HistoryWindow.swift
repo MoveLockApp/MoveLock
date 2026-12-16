@@ -12,7 +12,7 @@ private final class HistoryBackground: NSView {
     ).fill()
   }
 }
-final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class HistoryWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
   private let store: ProtectionHistory
   private let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 590, height: 532),
@@ -27,7 +27,24 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
   private let mint = NSColor(srgbRed: 0.29, green: 0.95, blue: 0.82, alpha: 1)
   private let clock = DateFormatter()
 
-  init(_ store: ProtectionHistory) {
+  struct Position {
+    var frame: NSRect?
+    var category = 0
+    var offset = NSPoint.zero
+  }
+  private var initialOffset: NSPoint?
+  private let onClose: (Position) -> Void
+
+  func windowWillClose(_ notification: Notification) {
+    store.changed = nil
+    onClose(Position(frame: window.frame, category: filter.selectedSegment,
+                     offset: table.visibleRect.origin))
+    reclaimWindowMemory()
+  }
+
+  init(_ store: ProtectionHistory, position: Position, onClose: @escaping (Position) -> Void) {
+    self.onClose = onClose
+    initialOffset = position.offset
     self.store = store
     super.init()
     clock.setLocalizedDateFormatFromTemplate("MMddjmmss")
@@ -37,7 +54,9 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     window.backgroundColor = NSColor(srgbRed: 0.055, green: 0.08, blue: 0.16, alpha: 1)
     window.titlebarAppearsTransparent = true
     window.isReleasedWhenClosed = false
-    window.center()
+    window.delegate = self
+    if let frame = position.frame { window.setFrame(frame, display: false) }
+    else { window.center() }
     func add(_ view: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
       view.frame = NSRect(x: x, y: y, width: w, height: h)
       window.contentView?.addSubview(view)
@@ -45,7 +64,7 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     summary.font = .systemFont(ofSize: 21, weight: .semibold)
     summary.textColor = mint
     add(summary, 24, 473, 550, 34)
-    filter.selectedSegment = 0
+    filter.selectedSegment = position.category
     filter.target = self
     filter.action = #selector(refresh)
     add(filter, 22, 427, 392, 31)
@@ -79,6 +98,10 @@ final class HistoryWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     refresh()
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
+    if let initialOffset {
+      table.scroll(initialOffset)
+      self.initialOffset = nil
+    }
   }
   @objc func refresh() {
     let confirmed = store.events.filter { $0.outcome == .confirmed }

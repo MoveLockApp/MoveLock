@@ -68,14 +68,15 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
   }
 
   let history = ProtectionHistory()
-  lazy var historyWindow = HistoryWindow(history)
+  private var historyWindow: HistoryWindow?
+  private var historyPosition = HistoryWindow.Position()
   lazy var dashboard = Dashboard(self)
   @objc func reopenExisting(_ notification: Notification) {
     DispatchQueue.main.async { self.openDashboard() }
   }
 
   @objc func openDashboard() {
-    dashboard.window.makeKeyAndOrderFront(nil)
+    dashboard.show()
     NSApp.activate(ignoringOtherApps: true)
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
@@ -410,7 +411,15 @@ final class GuardApp: NSObject, NSApplicationDelegate, CBCentralManagerDelegate,
     dashboard.cancel()
     dashboard.update()
   }
-  @objc func records() { historyWindow.show() }
+  @objc func records() {
+    if historyWindow == nil {
+      historyWindow = HistoryWindow(history, position: historyPosition) { [weak self] position in
+        self?.historyPosition = position
+        self?.historyWindow = nil
+      }
+    }
+    historyWindow?.show()
+  }
   @objc func lockNow() { performAction(.lock) }
   func performAction(_ choice: Action, trigger: ProtectionEvent.Trigger = .manual, idle: Int? = nil)
   {

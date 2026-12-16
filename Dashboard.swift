@@ -46,7 +46,7 @@ final class Backdrop: NSView {
   }
 }
 
-final class Dashboard: NSObject {
+private final class DashboardView {
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 520, height: 646),
     styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered,
@@ -65,32 +65,10 @@ final class Dashboard: NSObject {
   let toggle = NSSwitch()
   let pause = NSButton(title: tr("暂停保护"), target: nil, action: nil)
   let label = NSTextField(labelWithString: "")
-  final class Tracker {
-    var schedule = ProbeSchedule()
-    var confirmed = false
-    var seenPhone = false
-    var device: IOBluetoothDevice?
-    var retry = 0.0
-    var lastLink = ""
-    var nextLinkCheck = 0.0
-  }
-  var trackers = [String: Tracker]()
-  var confirmed = false
-  var seenPhone = false
-  var protection = Protection()
-  var fastPoll: Timer?
-  var issue = ""
-  private var lastSymbol = ""
-  private var displaying: Bool {
-    window.isVisible && !window.isMiniaturized && !owner.sleeping && !owner.blocked
-  }
-  var iconColor: NSColor?
-  var lastLink = ""
-  unowned let owner: GuardApp
+  var lastSymbol = ""
 
-  init(_ owner: GuardApp) {
-    self.owner = owner
-    super.init()
+  init(_ controller: Dashboard, owner: GuardApp) {
+    window.delegate = controller
     window.title = "MoveLock"
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
@@ -151,21 +129,79 @@ final class Dashboard: NSObject {
     text(NSTextField(labelWithString: tr("离席动作")), 43, 80, 108, 13, muted)
     mode.addItems(withTitles: Action.allCases.map { tr($0.rawValue) })
     mode.selectItem(at: Action.allCases.firstIndex(of: owner.action)!)
-    mode.target = self
-    mode.action = #selector(selectMode)
+    mode.target = controller
+    mode.action = #selector(controller.selectMode)
     add(mode, 144, 79, 164, 27)
     toggle.target = owner
     toggle.action = #selector(owner.change)
     toggle.setAccessibilityLabel(tr("自动保护"))
     add(toggle, 433, 96, 46, 28)
-    pause.target = self
-    pause.action = #selector(pauseClick)
+    pause.target = controller
+    pause.action = #selector(controller.pauseClick)
     add(pause, 18, 17, 145, 34)
     let log = NSButton(
       title: tr(" 保护历史"),
       image: NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)!,
       target: owner, action: #selector(owner.records))
     add(log, 342, 17, 160, 34)
+  }
+}
+
+// Ask the allocator to return unused pages after AppKit finishes closing the window.
+func reclaimWindowMemory() {
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+    _ = malloc_zone_pressure_relief(nil, 0)
+  }
+}
+
+final class Dashboard: NSObject, NSWindowDelegate {
+  private var view: DashboardView?
+  private var lastFrame: NSRect?
+
+  func show() {
+    if view == nil {
+      let content = DashboardView(self, owner: owner)
+      if let lastFrame { content.window.setFrame(lastFrame, display: false) }
+      view = content
+    }
+    view?.window.makeKeyAndOrderFront(nil)
+    if !lastLink.isEmpty {
+      render(linkText: lastLink, ages: inputAges(), grace: Int(max(0, owner.graceEnd - owner.now).rounded(.up)))
+    }
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    lastFrame = view?.window.frame
+    view = nil
+    reclaimWindowMemory()
+  }
+
+  final class Tracker {
+    var schedule = ProbeSchedule()
+    var confirmed = false
+    var seenPhone = false
+    var device: IOBluetoothDevice?
+    var retry = 0.0
+    var lastLink = ""
+    var nextLinkCheck = 0.0
+  }
+  var trackers = [String: Tracker]()
+  var confirmed = false
+  var seenPhone = false
+  var protection = Protection()
+  var fastPoll: Timer?
+  var issue = ""
+  private var displaying: Bool {
+    guard let window = view?.window else { return false }
+    return window.isVisible && !window.isMiniaturized && !owner.sleeping && !owner.blocked
+  }
+  var iconColor: NSColor?
+  var lastLink = ""
+  unowned let owner: GuardApp
+
+  init(_ owner: GuardApp) {
+    self.owner = owner
+    super.init()
     updateIcon(muted)
   }
 
@@ -183,11 +219,13 @@ final class Dashboard: NSObject {
     owner.item.button?.image = icon
   }
   @objc func selectMode() {
+    guard let mode = view?.mode else { return }
     owner.defaults.set(Action.allCases[mode.indexOfSelectedItem].rawValue, forKey: "action")
     cancel()
     update()
   }
   @objc func pauseClick() {
+    guard let pause = view?.pause else { return }
     owner.pauseMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: pause.bounds.maxY), in: pause)
   }
   func cancel() {
@@ -250,11 +288,11 @@ final class Dashboard: NSObject {
     let states = trackers.values.map { ($0.seenPhone, $0.confirmed) }
     seenPhone = states.contains { $0.0 }
     confirmed = Watch.away(states)
-    if displaying {
+    if displaying, let view {
       let details = zip(names, labels).map { $0 + " · " + linkTitle($1) }.joined(separator: "\n")
-      if phone.toolTip != details {
-        phone.toolTip = details
-        connection.toolTip = details
+      if view.phone.toolTip != details {
+        view.phone.toolTip = details
+        view.connection.toolTip = details
       }
     }
     if labels.count == 1 { return labels[0] }
@@ -334,7 +372,7 @@ final class Dashboard: NSObject {
       if !linkText.hasPrefix("探测中") || !lastLink.hasPrefix("探测中") {
         os_log(
           "MoveLock link=%{public}@ visible=%{public}d icon=%{public}d", linkText,
-          window.isVisible ? 1 : 0, owner.item.button?.image == nil ? 0 : 1)
+          view?.window.isVisible == true ? 1 : 0, owner.item.button?.image == nil ? 0 : 1)
       }
       lastLink = linkText
     }
@@ -343,13 +381,9 @@ final class Dashboard: NSObject {
     let idle = Int(min(k, m))
     let fallback = owner.fallback
     let grace = Int(max(0, owner.graceEnd - now).rounded(.up))
-    let enabled = owner.enabled
-    let running =
-      enabled && !owner.paused && grace == 0 && ages != nil && !owner.blocked && !owner.sleeping
-      && !owner.busy && owner.inquiry == nil && NSApp.modalWindow == nil
     let result = protection.evaluate(
       now: now, keyboard: k, mouse: m, idleLimit: owner.idleLimit,
-      away: confirmed, fallback: fallback, delay: owner.lockDelay, allowed: running)
+      away: confirmed, fallback: fallback, delay: owner.lockDelay, allowed: canRun(grace, ages != nil))
     let phase = protection.countdown.phase
     if case .counting = phase {
       if fastPoll == nil {
@@ -366,6 +400,21 @@ final class Dashboard: NSObject {
         result == .fallback && owner.action != .simulate ? .lock : owner.action,
         trigger: result == .fallback ? .idle : .phone, idle: idle)
     }
+    render(linkText: linkText, ages: ages, grace: grace)
+  }
+
+  private func canRun(_ grace: Int, _ hasInput: Bool) -> Bool {
+    owner.enabled && !owner.paused && grace == 0 && hasInput && !owner.blocked && !owner.sleeping
+      && !owner.busy && owner.inquiry == nil && NSApp.modalWindow == nil
+  }
+
+  private func render(linkText: String, ages: (Double, Double)?, grace: Int) {
+    let (k, m) = ages ?? (0, 0)
+    let idle = Int(min(k, m))
+    let enabled = owner.enabled
+    let running = canRun(grace, ages != nil)
+    let fallback = owner.fallback
+    let phase = protection.countdown.phase
     let active = idle < owner.idleLimit
     var headline = tr("正在保护")
     var info = active ? tr("用户活跃 · 最近一次操作距今 %@ 秒", idle) : tr("设备在线 · 未达到离席条件")
@@ -436,44 +485,44 @@ final class Dashboard: NSObject {
     updateIcon(tint)
 
     // Detection, countdown, history and the status item stay live without a window.
-    guard displaying else { return }
+    guard displaying, let view else { return }
     func setText(_ field: NSTextField, _ value: String) {
       if field.stringValue != value { field.stringValue = value }
     }
-    setText(state, headline)
-    setText(label, enabled && !owner.paused ? tr("离席保护   /   ") + tr(owner.action.rawValue) : tr("离席保护"))
-    setText(subtitle, info)
-    if lastSymbol != symbol {
-      lastSymbol = symbol
-      emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    setText(view.state, headline)
+    setText(view.label, enabled && !owner.paused ? tr("离席保护   /   ") + tr(owner.action.rawValue) : tr("离席保护"))
+    setText(view.subtitle, info)
+    if view.lastSymbol != symbol {
+      view.lastSymbol = symbol
+      view.emblem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
-    if label.textColor != tint { label.textColor = tint }
-    if emblem.contentTintColor != tint { emblem.contentTintColor = tint }
-    setText(phone, deviceTitle)
-    setText(connection, connectionTitle)
+    if view.label.textColor != tint { view.label.textColor = tint }
+    if view.emblem.contentTintColor != tint { view.emblem.contentTintColor = tint }
+    setText(view.phone, deviceTitle)
+    setText(view.connection, connectionTitle)
     let color = linkText == "已连接" || linkText == "广播在线" ? mint : NSColor.systemOrange
-    if connection.textColor != color { connection.textColor = color }
+    if view.connection.textColor != color { view.connection.textColor = color }
     func age(_ seconds: Double) -> String {
       if ages == nil { return tr("不可用") }
       if seconds < 1 { return tr("刚刚") }
       return seconds < 60 ? tr("%@ 秒前", Int(seconds)) : tr("%@ 分钟前", Int(seconds/60))
     }
-    setText(keyboard, age(k))
-    setText(mouse, age(m))
-    setText(idleText, tr("用户空闲时间"))
-    setText(progress, ages == nil ? "—" : tr("%@ 秒  /  %@ 秒", idle, owner.idleLimit))
+    setText(view.keyboard, age(k))
+    setText(view.mouse, age(m))
+    setText(view.idleText, tr("用户空闲时间"))
+    setText(view.progress, ages == nil ? "—" : tr("%@ 秒  /  %@ 秒", idle, owner.idleLimit))
     let ratio = min(1, CGFloat(idle) / CGFloat(owner.idleLimit))
-    if canvas.tint != tint {
-      canvas.tint = tint
-      canvas.needsDisplay = true
+    if view.canvas.tint != tint {
+      view.canvas.tint = tint
+      view.canvas.needsDisplay = true
     }
-    if canvas.ratio != ratio {
-      canvas.ratio = ratio
-      canvas.setNeedsDisplay(NSRect(x: 43, y: 190, width: 434, height: 8))
+    if view.canvas.ratio != ratio {
+      view.canvas.ratio = ratio
+      view.canvas.setNeedsDisplay(NSRect(x: 43, y: 190, width: 434, height: 8))
     }
-    if toggle.state != switchState { toggle.state = switchState }
+    if view.toggle.state != switchState { view.toggle.state = switchState }
     let pauseTitle = owner.paused ? tr("恢复保护…") : tr("暂停保护…")
-    if pause.title != pauseTitle { pause.title = pauseTitle }
-    if pause.isEnabled != enabled { pause.isEnabled = enabled }
+    if view.pause.title != pauseTitle { view.pause.title = pauseTitle }
+    if view.pause.isEnabled != enabled { view.pause.isEnabled = enabled }
   }
 }
