@@ -17,7 +17,7 @@ cp LICENSE "$work"/stage/LICENSE.txt
 cd "$work"
 ln -s /Applications stage/Applications
 cat > stage/安装说明.txt <<'TXT'
-MoveLock 0.3.0  |  macOS 13+  |  Apple Silicon / Intel
+MoveLock 0.3.1  |  macOS 13+  |  Apple Silicon / Intel
 
 1. 将 MoveLock 拖到 Applications（应用程序），然后推出磁盘映像。
 2. 从应用程序中打开 MoveLock。此版本为临时签名，未经过 Apple 公证。
@@ -29,8 +29,8 @@ MoveLock 0.3.0  |  macOS 13+  |  Apple Silicon / Intel
 
 项目及反馈 https://github.com/MoveLockApp/MoveLock
 TXT
-img=MoveLock-0.3.0-macOS-universal.dmg
-hdiutil create -volname 'MoveLock 0.3.0' -srcfolder stage -format UDZO -fs HFS+ -ov "$img"
+img=MoveLock-0.3.1-macOS-universal.dmg
+hdiutil create -volname 'MoveLock 0.3.1' -srcfolder stage -format UDZO -fs HFS+ -ov "$img"
 hdiutil verify "$img" | tail -2
 mkdir -p mount
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$PWD/mount" "$img"
